@@ -135,3 +135,25 @@ DateNode *dateListAt(int index) {
     return p;
 }
 
+/* 删除指定编号结点：必须保留前驱指针，否则会断链 */
+int dateListRemoveAt(int index) {
+    DateNode *p = dateHead, *prev = NULL;
+    int i;
+    for (i = 1; p != NULL && i < index; i++) { prev = p; p = p->next; }
+    if (p == NULL) return 0;
+    if (prev == NULL) dateHead = p->next; else prev->next = p->next;
+    free(p); dbCount--; return 1;
+}
+
+void dateListClear(void) {
+    DateNode *p = dateHead, *q;
+    while (p) { q = p->next; free(p); p = q; }
+    dateHead = NULL; dbCount = 0;
+}
+
+void priceListClear(void) {
+    PriceNode *p = priceHead, *q;
+    while (p) { q = p->next; free(p); p = q; }
+    priceHead = NULL; ptCount = 0;
+}
+
