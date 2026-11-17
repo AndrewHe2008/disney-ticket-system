@@ -157,3 +157,72 @@ void priceListClear(void) {
     priceHead = NULL; ptCount = 0;
 }
 
+/* ============================ 文件加载与保存 ============================ */
+int loadData(const char *path) {
+    FILE *fp = fopen(path, "r");
+    char line[256];
+    int loaded = 0;
+    if (fp == NULL) {
+        printf("[失败] 未找到 %s。\n", path);
+        return 0;
+    }
+    while (fgets(line, sizeof(line), fp) != NULL) {
+        char *f[8];
+        int nf, y1, m1, d1, y2, m2, d2, tier;
+        DateRange r;
+        stripBom(line); trim(line);
+        if (line[0] == '#' || line[0] == '\0') continue;
+        nf = splitCsv(line, f, 8);
+        if (nf < 5 || strcmp(f[0], "type") == 0) continue;
+        if (sscanf(f[1], "%d-%d-%d", &y1, &m1, &d1) != 3) continue;
+        if (sscanf(f[2], "%d-%d-%d", &y2, &m2, &d2) != 3) continue;
+        tier = atoi(f[3]);
+        if (tier < 0 || tier > 3) tier = 0;
+        memset(&r, 0, sizeof(r));
+        r.start.year = y1; r.start.month = m1; r.start.day = d1;
+        r.end.year = y2;   r.end.month = m2;   r.end.day = d2;
+        r.tier = tier;
+        strncpy(r.type, f[0], sizeof(r.type) - 1);
+        strncpy(r.name, f[4], sizeof(r.name) - 1);
+        dateListPush(r); loaded++;
+    }
+    fclose(fp);
+    printf("[成功] 从 %s 加载 %d 条日期规则。\n", path, loaded);
+    return loaded;
+}
+
+int loadPrices(const char *path) {
+    FILE *fp = fopen(path, "r");
+    char line[256];
+    int loaded = 0;
+    if (fp == NULL) {
+        printf("[失败] 未找到 %s。\n", path);
+        return 0;
+    }
+    while (fgets(line, sizeof(line), fp) != NULL) {
+        char *f[16];
+        int nf, i, y1, m1, d1, y2, m2, d2;
+        PriceTable t;
+        stripBom(line); trim(line);
+        if (line[0] == '#' || line[0] == '\0') continue;
+        nf = splitCsv(line, f, 16);
+        if (nf < 10) continue;
+        if (sscanf(f[0], "%d-%d-%d", &y1, &m1, &d1) != 3) continue;
+        if (sscanf(f[1], "%d-%d-%d", &y2, &m2, &d2) != 3) continue;
+        memset(&t, 0, sizeof(t));
+        t.start.year = y1; t.start.month = m1; t.start.day = d1;
+        t.end.year = y2;   t.end.month = m2;   t.end.day = d2;
+        for (i = 0; i < 4; i++) {
+            t.price[i] = atoi(f[2 + i]);
+            t.child[i] = atoi(f[6 + i]);
+        }
+        t.discount = (nf >= 12) ? atoi(f[10]) : 0;
+        if (t.discount <= 0 || t.discount > 100) t.discount = 75;
+        strncpy(t.note, (nf >= 12) ? f[11] : ((nf >= 11) ? f[10] : ""), sizeof(t.note) - 1);
+        priceListPush(t); loaded++;
+    }
+    fclose(fp);
+    printf("[成功] 从 %s 加载 %d 期票价表。\n", path, loaded);
+    return loaded;
+}
+
