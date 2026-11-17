@@ -226,3 +226,19 @@ int loadPrices(const char *path) {
     return loaded;
 }
 
+int saveData(const char *path) {
+    FILE *fp = fopen(path, "w");
+    DateNode *p;
+    if (fp == NULL) { printf("[失败] 无法写入 %s。\n", path); return 0; }
+    fprintf(fp, "type,start_date,end_date,tier,name\n");
+    for (p = dateHead; p != NULL; p = p->next)
+        fprintf(fp, "%s,%d-%02d-%02d,%d-%02d-%02d,%d,%s\n",
+                p->data.type, p->data.start.year, p->data.start.month, p->data.start.day,
+                p->data.end.year, p->data.end.month, p->data.end.day,
+                p->data.tier, p->data.name);
+    fclose(fp);
+    printf("[成功] 已保存 %d 条日期规则到 %s。\n", dbCount, path);
+    return 1;
+}
+
+/* ============================ 输入容错 ============================ */
