@@ -242,3 +242,76 @@ int saveData(const char *path) {
 }
 
 /* ============================ 输入容错 ============================ */
+int readLine(char *buf, int size) {
+    if (fgets(buf, size, stdin) == NULL) return 0;
+    trim(buf);
+    return 1;
+}
+
+void clearInput(void) {
+    int c;
+    while ((c = getchar()) != '\n' && c != EOF) ;
+}
+
+int parseDateStr(const char *s, Date *d) {
+    int y, m, dd, i, len, allDigit = 1;
+    if (strcmp(s, "today") == 0 || strcmp(s, "今天") == 0) { *d = getToday(); return 1; }
+    len = (int)strlen(s);
+    if (len == 8) {
+        for (i = 0; i < 8; i++) if (s[i] < '0' || s[i] > '9') allDigit = 0;
+        if (allDigit) {
+            d->year  = (s[0]-'0')*1000 + (s[1]-'0')*100 + (s[2]-'0')*10 + (s[3]-'0');
+            d->month = (s[4]-'0')*10 + (s[5]-'0');
+            d->day   = (s[6]-'0')*10 + (s[7]-'0');
+            return validDate(*d);
+        }
+    }
+    if (sscanf(s, "%d-%d-%d", &y, &m, &dd) == 3 ||
+        sscanf(s, "%d/%d/%d", &y, &m, &dd) == 3 ||
+        sscanf(s, "%d.%d.%d", &y, &m, &dd) == 3) {
+        d->year = y; d->month = m; d->day = dd;
+        return validDate(*d);
+    }
+    return 0;
+}
+
+Date inputDate(const char *prompt) {
+    char buf[128];
+    Date d;
+    for (;;) {
+        printf("%s", prompt);
+        if (!readLine(buf, sizeof(buf))) { puts("(输入结束)"); exit(0); }
+        if (parseDateStr(buf, &d)) return d;
+        printf("    输入有误！支持 2026-10-18 / 2026/10/18 / 2026.10.18 / 20261018 / today\n");
+    }
+}
+
+int inputInt(const char *prompt, int lo, int hi) {
+    char buf[128];
+    int v;
+    for (;;) {
+        printf("%s", prompt);
+        if (!readLine(buf, sizeof(buf))) { puts("(输入结束)"); exit(0); }
+        if (sscanf(buf, "%d", &v) == 1 && v >= lo && v <= hi) return v;
+        printf("    请输入 %d~%d 之间的整数\n", lo, hi);
+    }
+}
+
+int inputYesNo(const char *prompt) {
+    char buf[128];
+    for (;;) {
+        printf("%s", prompt);
+        if (!readLine(buf, sizeof(buf))) { puts("(输入结束)"); exit(0); }
+        if (buf[0] == 'y' || buf[0] == 'Y' || strcmp(buf, "是") == 0) return 1;
+        if (buf[0] == 'n' || buf[0] == 'N' || strcmp(buf, "否") == 0 || buf[0] == '\0') return 0;
+        printf("    请输入 y 或 n\n");
+    }
+}
+
+void pauseEnter(void) {
+    printf("\n按回车键返回主菜单...");
+    clearInput();
+    printf("\n");
+}
+
+/* ============================ 基础查询与增删改 ============================ */
