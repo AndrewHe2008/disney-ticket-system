@@ -315,3 +315,138 @@ void pauseEnter(void) {
 }
 
 /* ============================ 基础查询与增删改 ============================ */
+void pageQueryDates(void) {
+    char key[64];
+    int by, found = 0, i;
+    DateNode *p;
+    printf("\n========== 查询日期规则 ==========\n");
+    printf("  1-按名称关键字   2-按类型   3-按编号\n");
+    by = inputInt("请选择查询方式(1~3): ", 1, 3);
+    if (by == 3) {
+        printf("记录编号范围：1~%d\n", dbCount);
+        i = inputInt("请输入编号: ", 1, dbCount > 0 ? dbCount : 1);
+        p = dateListAt(i);
+        if (p == NULL) { printf("[失败] 未找到编号为 %d 的记录。\n", i); return; }
+        printf("\n编号  %d\n类型  %s\n起止  %d-%02d-%02d ~ %d-%02d-%02d\n等级  %s\n名称  %s\n",
+               i, p->data.type,
+               p->data.start.year, p->data.start.month, p->data.start.day,
+               p->data.end.year, p->data.end.month, p->data.end.day,
+               TIER_NAME[p->data.tier], p->data.name);
+        printf("[成功] 找到 1 条记录。\n");
+        return;
+    }
+    printf("请输入关键字: ");
+    if (!readLine(key, sizeof(key))) return;
+    if (key[0] == '\0') { printf("[失败] 关键字不能为空。\n"); return; }
+    printf("\n------------------------------------------------------------\n");
+    i = 0;
+    for (p = dateHead; p != NULL; p = p->next) {
+        int hit = (by == 1) ? (strstr(p->data.name, key) != NULL)
+                            : (strcmp(p->data.type, key) == 0);
+        if (!hit) continue;
+        i++; found++;
+        printf("%2d. %-9s %d-%02d-%02d ~ %d-%02d-%02d  %-10s %s\n",
+               i, p->data.type,
+               p->data.start.year, p->data.start.month, p->data.start.day,
+               p->data.end.year, p->data.end.month, p->data.end.day,
+               TIER_NAME[p->data.tier], p->data.name);
+    }
+    printf("------------------------------------------------------------\n");
+    if (found == 0) printf("[失败] 未找到匹配的记录（关键字：%s）。\n", key);
+    else printf("[成功] 找到 %d 条记录。\n", found);
+}
+
+void pageAddDate(void) {
+    DateRange r;
+    char line[128];
+    printf("\n========== 增加日期规则 ==========\n");
+    printf("类型(holiday/event/predict/workday): ");
+    if (!readLine(line, sizeof(line))) return;
+    strncpy(r.type, line, sizeof(r.type) - 1);
+    if (strcmp(r.type, "holiday") && strcmp(r.type, "event") &&
+        strcmp(r.type, "predict") && strcmp(r.type, "workday")) {
+        printf("[失败] 类型非法，应为 holiday/event/predict/workday。\n"); return;
+    }
+    r.start = inputDate("开始日期: ");
+    r.end   = inputDate("结束日期: ");
+    if (dateCmp(r.start, r.end) > 0) {
+        printf("[失败] 开始日期晚于结束日期，增加失败。\n"); return;
+    }
+    r.tier = inputInt("票价等级(0~3): ", 0, 3);
+    printf("名称: ");
+    if (!readLine(line, sizeof(line))) return;
+    strncpy(r.name, line, sizeof(r.name) - 1);
+    dateListPush(r);
+    printf("[成功] 已增加记录：%s %d-%02d-%02d ~ %d-%02d-%02d（当前共 %d 条）。\n",
+           r.name, r.start.year, r.start.month, r.start.day,
+           r.end.year, r.end.month, r.end.day, dbCount);
+}
+
+void pageDeleteDate(void) {
+    int i;
+    DateNode *p;
+    printf("\n========== 删除日期规则 ==========\n");
+    if (dateHead == NULL) { printf("[失败] 链表为空，无可删除记录。\n"); return; }
+    printf("当前共 %d 条记录，编号 1~%d\n", dbCount, dbCount);
+    i = inputInt("请输入要删除的编号: ", 1, dbCount);
+    p = dateListAt(i);
+    if (p == NULL) { printf("[失败] 编号不存在。\n"); return; }
+    printf("待删除：%s | %s | %d-%02d-%02d ~ %d-%02d-%02d\n",
+           p->data.name, p->data.type, p->data.start.year, p->data.start.month, p->data.start.day,
+           p->data.end.year, p->data.end.month, p->data.end.day);
+    if (!inputYesNo("确认删除？(y/N): ")) { printf("[失败] 已取消删除。\n"); return; }
+    if (dateListRemoveAt(i)) printf("[成功] 删除完成，当前剩余 %d 条记录。\n", dbCount);
+    else printf("[失败] 删除失败。\n");
+}
+
+void pageModifyDate(void) {
+    int i, field;
+    DateNode *p;
+    char line[128];
+    printf("\n========== 修改日期规则 ==========\n");
+    if (dateHead == NULL) { printf("[失败] 链表为空，无可修改记录。\n"); return; }
+    printf("当前共 %d 条记录，编号 1~%d\n", dbCount, dbCount);
+    i = inputInt("请输入要修改的编号: ", 1, dbCount);
+    p = dateListAt(i);
+    if (p == NULL) { printf("[失败] 编号不存在。\n"); return; }
+    printf("当前记录：%s | %s | 等级%d | %d-%02d-%02d ~ %d-%02d-%02d\n",
+           p->data.name, p->data.type, p->data.tier,
+           p->data.start.year, p->data.start.month, p->data.start.day,
+           p->data.end.year, p->data.end.month, p->data.end.day);
+    printf("  1-名称  2-类型  3-等级  4-开始日期  5-结束日期\n");
+    field = inputInt("请选择修改字段(1~5): ", 1, 5);
+    switch (field) {
+    case 1:
+        printf("新名称: ");
+        if (!readLine(line, sizeof(line))) return;
+        strncpy(p->data.name, line, sizeof(p->data.name) - 1); break;
+    case 2:
+        printf("新类型(holiday/event/predict/workday): ");
+        if (!readLine(line, sizeof(line))) return;
+        if (strcmp(line,"holiday") && strcmp(line,"event") &&
+            strcmp(line,"predict") && strcmp(line,"workday")) {
+            printf("[失败] 类型非法，未修改。\n"); return;
+        }
+        strncpy(p->data.type, line, sizeof(p->data.type) - 1); break;
+    case 3:
+        p->data.tier = inputInt("新等级(0~3): ", 0, 3); break;
+    case 4:
+        p->data.start = inputDate("新开始日期: ");
+        if (dateCmp(p->data.start, p->data.end) > 0) {
+            printf("[失败] 开始日期不能晚于结束日期，未修改。\n"); return;
+        }
+        break;
+    case 5:
+        p->data.end = inputDate("新结束日期: ");
+        if (dateCmp(p->data.start, p->data.end) > 0) {
+            printf("[失败] 结束日期不能早于开始日期，未修改。\n"); return;
+        }
+        break;
+    }
+    printf("[成功] 修改完成：%s | %s | 等级%d | %d-%02d-%02d ~ %d-%02d-%02d\n",
+           p->data.name, p->data.type, p->data.tier,
+           p->data.start.year, p->data.start.month, p->data.start.day,
+           p->data.end.year, p->data.end.month, p->data.end.day);
+}
+
+/* ============================ 主程序 ============================ */
