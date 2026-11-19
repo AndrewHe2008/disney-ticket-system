@@ -450,3 +450,74 @@ void pageModifyDate(void) {
 }
 
 /* ============================ 主程序 ============================ */
+void printMenu(void) {
+    printf("
+================================================
+");
+    printf("  上海迪士尼票务系统 —— M2 基础实现阶段
+");
+    printf("================================================
+");
+    printf("  1. 查询日期规则   2. 增加日期规则
+");
+    printf("  3. 删除日期规则   4. 修改日期规则
+");
+    printf("  5. 保存日期规则到文件   6. 重新加载数据
+");
+    printf("  0. 退出
+");
+    printf("------------------------------------------------
+");
+}
+
+int main(void) {
+    int choice;
+    char path[256];
+
+#ifdef _WIN32
+    SetConsoleOutputCP(65001); SetConsoleCP(65001);
+#endif
+
+    printf("========== 系统初始化 ==========
+");
+    printf("日期规则文件（直接回车使用默认 %s）: ", DATA_FILE);
+    if (readLine(path, sizeof(path)) && path[0] != ' ') loadData(path);
+    else loadData(DATA_FILE);
+    printf("票价表文件（直接回车使用默认 %s）: ", PRICE_FILE);
+    if (readLine(path, sizeof(path)) && path[0] != ' ') loadPrices(path);
+    else loadPrices(PRICE_FILE);
+    printf("当前状怋：日期规则 %d 条，票价表 %d 期
+", dbCount, ptCount);
+
+    for (;;) {
+        printMenu();
+        choice = inputInt("请选择功能(0~6): ", 0, 6);
+        switch (choice) {
+        case 1: pageQueryDates(); break;
+        case 2: pageAddDate();    break;
+        case 3: pageDeleteDate(); break;
+        case 4: pageModifyDate(); break;
+        case 5:
+            printf("保存路径（直接回车使用 tickets_saved.csv）: ");
+            if (!readLine(path, sizeof(path))) return 0;
+            if (path[0] == ' ') strcpy(path, "tickets_saved.csv");
+            saveData(path);
+            break;
+        case 6:
+            printf("加载路径（直接回车使用默认 %s）: ", DATA_FILE);
+            if (!readLine(path, sizeof(path))) return 0;
+            dateListClear();
+            if (path[0] == ' ') loadData(DATA_FILE); else loadData(path);
+            printf("重新加载后共 %d 条规则。
+", dbCount);
+            break;
+        case 0:
+            dateListClear(); priceListClear();
+            printf("
+感谢使用，再见！
+"); return 0;
+        default: break;
+        }
+        pauseEnter();
+    }
+}
