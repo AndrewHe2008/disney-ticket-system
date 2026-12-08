@@ -1,0 +1,171 @@
+/*
+ * ============================================================================
+ *  上海迪士尼乐园票务计算系统 —— 数据文件驱动版 v3
+ * ----------------------------------------------------------------------------
+ *  【设计思想】把"会变的东西"全部放进外部数据文件，程序只保留不变的计算逻辑：
+ *    1) tickets.csv —— 特定日期（法定节假日/园区活动/预测节假日/调休补班日），
+ *                      决定某一天属于哪个"票价等级"
+ *    2) prices.csv  —— 历年票价表，决定"各等级多少钱"以及折扣率
+ *    新增年份或活动只需往 csv 追加一行，代码不用改、不用重新编译。
+ *
+ *  【v4 符合 2026 版课程设计要求的改造】
+ *    1. 核心数据（日期规则 / 票价表 / 游客名单）全部改用【单链表】存储，
+ *       查询、增加、删除、修改、排序、统计均为手写链表操作
+ *    2. 支持用户在菜单中选择数据文件加载（不写死文件名），运行时可保存回文件
+ *    3. 功能执行后统一给出成功/失败提示；菜单支持反复操作直至退出
+ *    4. v3 原有的日历、推荐、自检等特色功能全部保留
+ *
+ *  【v3 相比 v2 的增强】
+ *    1. 菜单式系统：单人购票 / 团体购票 / 票价日历 / 最优入园日推荐 /
+ *                   特定日期一览 / 历年票价表 / 规则说明 / 程序自检
+ *    2. 日期内核升级为"公历序列号"(Hinnant 算法)，可加减任意天数、算日期差，
+ *       并与基姆拉尔森公式互相校验（见自检功能第 3 组）
+ *    3. 输入全部改为"整行读取 + 手写解析"，支持 2026-10-18 / 2026/10/18 /
+ *       2026.10.18 / 20261018 / today，杜绝 scanf 死循环
+ *    4. 输出支持 UTF-8 中文宽度感知对齐，表格横平竖直
+ *    5. 金额统一四舍五入到分(roundToCent)，避免浮点误差
+ *    6. 内置自检(单元测试)，答辩可现场演示算法正确性
+ *
+ *  【数据文件格式】
+ *  tickets.csv: type,start_date,end_date,tier,name
+ *      type : holiday=已公布法定节假日, event=园区特殊活动,
+ *             predict=预测节假日, workday=调休补班日(该周末按平日计)
+ *      tier : 0=常规日  1=特别常规日  2=高峰日  3=特别高峰日
+ *  prices.csv: 生效起日,生效止日,常规,特别常规,高峰,特别高峰,优惠价x4,折扣百分比,note
+ *      优惠价填 0 表示该期无官方数字，程序按 全价 x 折扣率 估算
+ *      （2016 年官方公布 280/375，直接采用，避免 370x0.75=277.5 的误差）
+ *      折扣百分比可缺省，缺省 75（七五折）
+ *
+ *  【票价类别与折扣（沿用题目规则）】
+ *      婴幼儿(身高<=1.0米)免票；常规票全价；
+ *      儿童(1.0<身高<=1.4米)、老年(>=65周岁)按优惠价或折扣价；
+ *      二天连票 = 两天票价合计 x 0.95
+ *
+ *  【未来年份策略】
+ *      已收录年份：按数据文件判定（holiday 精确 / predict 标注"[预测]"）
+ *      未收录年份：只按 周末 + 暑期(7、8月) 判定，忽略未知的园区特别活动日并提示；
+ *                  票价表取最新一期
+ * ============================================================================
+ */
+#include <stdio.h>
+#include <string.h>
+#include <stdlib.h>
+#include <time.h>
+
+#ifdef _WIN32
+#include <windows.h>
+#endif
+
+#define MAX_RECORDS   500      /* 数据文件最多容纳的记录条数 */
+#define MAX_GUESTS    20       /* 团体购票最多人数 */
+#define MAX_SCAN_DAYS 366      /* 最优入园日扫描窗口上限 */
+#define SALE_WINDOW   90       /* 常规预售窗口(天)，超出仅提示不影响计算 */
+#define DATA_FILE     "tickets.csv"
+#define PRICE_FILE    "prices.csv"
+
+/* 团体优惠：题目规则中无此项，默认关闭。置 1 可开启（10 人及以上额外 95 折） */
+#define ENABLE_GROUP_DISCOUNT 0
+#define GROUP_MIN_PERSONS     10
+#define GROUP_DISCOUNT_RATE   0.95
+
+/* ============================ 数据结构 ============================ */
+typedef struct { int year, month, day; } Date;
+
+typedef struct {                 /* tickets.csv 中的一条日期规则 */
+    Date start, end;
+    int  tier;                   /* 票价等级 0~3 */
+    char type[16];               /* holiday / event / predict / workday */
+    char name[64];
+} DateRange;
+
+typedef struct {                 /* prices.csv 中的一期票价表 */
+    Date  start, end;
+    int   price[4];              /* 成人全价：0常规 1特别常规 2高峰 3特别高峰 */
+    int   child[4];              /* 儿童/老人优惠价；0 = 按 全价 x 折扣率 估算 */
+    int   discount;              /* 折扣百分比，75 表示七五折 */
+    char  note[64];
+} PriceTable;
+
+typedef struct {                 /* 一位游客的购票信息 */
+    Date   birth;
+    double height;
+    int    age;
+    int    cat;                  /* 0免票 1常规 2儿童 3老年 */
+    double p1, p2;               /* 第一日、第二日票价 */
+} Guest;
+
+typedef struct { Date d; int tier; double price; } DayInfo;  /* 最优入园日候选 */
+
+/* ---- 单链表结点：核心数据全部以链表组织（课程设计硬性要求） ---- */
+typedef struct DateNode {
+    DateRange data;
+    struct DateNode *next;
+} DateNode;
+
+typedef struct PriceNode {
+    PriceTable data;
+    struct PriceNode *next;
+} PriceNode;
+
+typedef struct GuestNode {
+    Guest data;
+    struct GuestNode *next;
+} GuestNode;
+
+DateNode  *dateHead = NULL;  int dbCount = 0;   /* 日期规则链表 */
+PriceNode *priceHead = NULL; int ptCount = 0;   /* 票价表链表 */
+GuestNode *guestHead = NULL; int guestCount = 0;/* 当前游客名单链表 */
+
+const char *TIER_NAME[] = {"常规日", "特别常规日", "高峰日", "特别高峰日"};
+const char *CAT_NAME[]  = {"婴幼儿", "常规票", "儿童票", "老年票"};
+const char *WEEK_CN[]   = {"一", "二", "三", "四", "五", "六", "日"};
+const char *TYPE_CN[]   = {"节假日", "园区活动", "预测", "调休补班"};
+const char TIER_MARK[]  = {'.', '+', '*', '#'};
+
+/* ============================ 通用工具 ============================ */
+void trim(char *s) {
+    int n = (int)strlen(s);
+    while (n > 0 && (s[n-1] == '\n' || s[n-1] == '\r' || s[n-1] == ' ' || s[n-1] == '\t'))
+        s[--n] = '\0';
+}
+
+/* 去掉 UTF-8 BOM：Windows 记事本保存的 csv 常带 EF BB BF 三个字节 */
+void stripBom(char *s) {
+    if ((unsigned char)s[0] == 0xEF && (unsigned char)s[1] == 0xBB && (unsigned char)s[2] == 0xBF)
+        memmove(s, s + 3, strlen(s + 3) + 1);
+}
+
+/* 按逗号切分一行，返回字段个数（原串被就地改写，字段两侧空白一并去掉） */
+int splitCsv(char *line, char *fields[], int maxFields) {
+    int n = 0, i;
+    char *p = line;
+    fields[n++] = p;
+    while (*p != '\0' && n < maxFields) {
+        if (*p == ',') { *p = '\0'; fields[n++] = p + 1; }
+        p++;
+    }
+    for (i = 0; i < n; i++) trim(fields[i]);
+    return n;
+}
+
+int isLeap(int y) { return (y % 4 == 0 && y % 100 != 0) || (y % 400 == 0); }
+
+int daysInMonth(int y, int m) {
+    int d[] = {0,31,28,31,30,31,30,31,31,30,31,30,31};
+    if (m == 2 && isLeap(y)) return 29;
+    return d[m];
+}
+
+long dateKey(Date d) { return (long)d.year * 10000 + d.month * 100 + d.day; }
+
+int dateCmp(Date a, Date b) {
+    long x = dateKey(a), y = dateKey(b);
+    return (x < y) ? -1 : ((x > y) ? 1 : 0);
+}
+
+int validDate(Date d) {
+    if (d.year < 1900 || d.year > 2100) return 0;
+    if (d.month < 1 || d.month > 12)   return 0;
+    if (d.day < 1 || d.day > daysInMonth(d.year, d.month)) return 0;
+    return 1;
+}
