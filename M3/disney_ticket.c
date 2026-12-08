@@ -169,3 +169,68 @@ int validDate(Date d) {
     if (d.day < 1 || d.day > daysInMonth(d.year, d.month)) return 0;
     return 1;
 }
+
+/* ---- 公历序列号：日期 <-> "距 1970-01-01 的天数"（Hinnant 算法） ---- */
+long daysFromCivil(Date d) {
+    int y = d.year;
+    unsigned m = (unsigned)d.month, day = (unsigned)d.day;
+    long era; unsigned yoe, doy, doe;
+    y -= (m <= 2);                                            /* 1、2 月当年 13、14 月 */
+    era = (y >= 0 ? y : y - 399) / 400;
+    yoe = (unsigned)(y - era * 400);                          /* 年号 [0,399] */
+    doy = (153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 + day - 1;   /* 年内天数 [0,365] */
+    doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;              /* 纪元内天数 */
+    return era * 146097 + (long)doe - 719468;
+}
+
+Date civilFromDays(long z) {
+    Date r;
+    long era, Y, doy;
+    unsigned doe, yoe, mp, D, M;
+    z += 719468;
+    era = (z >= 0 ? z : z - 146096) / 146097;
+    doe = (unsigned)(z - era * 146097);
+    yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    Y   = (long)yoe + era * 400;
+    doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    mp  = (5 * doy + 2) / 153;
+    D   = doy - (153 * mp + 2) / 5 + 1;
+    M   = mp + (mp < 10 ? 3 : -9);
+    r.year = (int)(Y + (M <= 2)); r.month = (int)M; r.day = (int)D;
+    return r;
+}
+
+Date addDays(Date d, int n)      { return civilFromDays(daysFromCivil(d) + n); }
+Date nextDay(Date d)             { return addDays(d, 1); }
+int  dateDiff(Date a, Date b)    { return (int)(daysFromCivil(b) - daysFromCivil(a)); }
+
+/* 基姆拉尔森公式：0=周一 ... 6=周日 */
+int weekday(Date d) {
+    int y = d.year, m = d.month, day = d.day;
+    if (m == 1 || m == 2) { m += 12; y--; }
+    return (day + 2 * m + 3 * (m + 1) / 5 + y + y / 4 - y / 100 + y / 400) % 7;
+}
+
+/* 由序列号推导星期（0=周一），与上式互为校验 */
+int weekdayFromSerial(Date d) {
+    int w = (int)((daysFromCivil(d) + 3) % 7);
+    return (w < 0) ? w + 7 : w;
+}
+
+const char *weekdayName(Date d) { return WEEK_CN[weekday(d)]; }
+
+Date getToday(void) {
+    Date t;
+    time_t now = time(NULL);
+    struct tm *p = localtime(&now);
+    t.year = p->tm_year + 1900; t.month = p->tm_mon + 1; t.day = p->tm_mday;
+    return t;
+}
+
+/* 周岁：生日未到则减 1 岁 */
+int calcAge(Date birth, Date entry) {
+    int a = entry.year - birth.year;
+    if (entry.month < birth.month ||
+        (entry.month == birth.month && entry.day < birth.day)) a--;
+    return a;
+}
