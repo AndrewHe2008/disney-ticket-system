@@ -234,3 +234,57 @@ int calcAge(Date birth, Date entry) {
         (entry.month == birth.month && entry.day < birth.day)) a--;
     return a;
 }
+
+/* ============================ 单链表基础操作 ============================ */
+/* 头部插入日期规则结点 */
+void dateListPush(DateRange r) {
+    DateNode *p = (DateNode *)malloc(sizeof(DateNode));
+    if (p == NULL) return;
+    p->data = r; p->next = dateHead; dateHead = p; dbCount++;
+}
+/* 头部插入票价表结点 */
+void priceListPush(PriceTable t) {
+    PriceNode *p = (PriceNode *)malloc(sizeof(PriceNode));
+    if (p == NULL) return;
+    p->data = t; p->next = priceHead; priceHead = p; ptCount++;
+}
+/* 尾部追加游客结点 */
+void guestListAppend(Guest g) {
+    GuestNode *p = (GuestNode *)malloc(sizeof(GuestNode)), *q;
+    if (p == NULL) return;
+    p->data = g; p->next = NULL;
+    if (guestHead == NULL) { guestHead = p; }
+    else { for (q = guestHead; q->next != NULL; q = q->next); q->next = p; }
+    guestCount++;
+}
+void guestListClear(void) {
+    GuestNode *p = guestHead, *q;
+    while (p) { q = p->next; free(p); p = q; }
+    guestHead = NULL; guestCount = 0;
+}
+void dateListClear(void) {
+    DateNode *p = dateHead, *q;
+    while (p) { q = p->next; free(p); p = q; }
+    dateHead = NULL; dbCount = 0;
+}
+void priceListClear(void) {
+    PriceNode *p = priceHead, *q;
+    while (p) { q = p->next; free(p); p = q; }
+    priceHead = NULL; ptCount = 0;
+}
+/* 按编号查找日期规则结点（编号从 1 开始） */
+DateNode *dateListAt(int index) {
+    DateNode *p = dateHead;
+    int i;
+    for (i = 1; p != NULL && i < index; i++) p = p->next;
+    return p;
+}
+/* 删除指定编号的结点，成功返回 1 */
+int dateListRemoveAt(int index) {
+    DateNode *p = dateHead, *prev = NULL;
+    int i;
+    for (i = 1; p != NULL && i < index; i++) { prev = p; p = p->next; }
+    if (p == NULL) return 0;
+    if (prev == NULL) dateHead = p->next; else prev->next = p->next;
+    free(p); dbCount--; return 1;
+}
