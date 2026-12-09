@@ -288,3 +288,123 @@ int dateListRemoveAt(int index) {
     if (prev == NULL) dateHead = p->next; else prev->next = p->next;
     free(p); dbCount--; return 1;
 }
+
+/* ============================ 数据文件加载 / 保存 ============================ */
+int loadData(const char *path) {
+    FILE *fp = fopen(path, "r");
+    char line[256];
+    int loaded = 0;
+    if (fp == NULL) {
+        printf("[失败] 未找到 %s，将只按周末 / 暑期判定高峰日。\n", path);
+        return 0;
+    }
+    while (fgets(line, sizeof(line), fp) != NULL) {
+        char *f[8];
+        int nf, y1, m1, d1, y2, m2, d2, tier;
+        DateRange r;
+        stripBom(line); trim(line);
+        if (line[0] == '#' || line[0] == '\0') continue;      /* 注释与空行 */
+        nf = splitCsv(line, f, 8);
+        if (nf < 5 || strcmp(f[0], "type") == 0) continue;    /* 表头 */
+        if (sscanf(f[1], "%d-%d-%d", &y1, &m1, &d1) != 3) continue;
+        if (sscanf(f[2], "%d-%d-%d", &y2, &m2, &d2) != 3) continue;
+        tier = atoi(f[3]);
+        if (tier < 0 || tier > 3) tier = 0;                   /* 等级越界按常规日 */
+        memset(&r, 0, sizeof(r));
+        r.start.year = y1; r.start.month = m1; r.start.day = d1;
+        r.end.year = y2; r.end.month = m2; r.end.day = d2;
+        r.tier = tier;
+        strncpy(r.type, f[0], sizeof(r.type) - 1);
+        strncpy(r.name, f[4], sizeof(r.name) - 1);
+        dateListPush(r); loaded++;
+    }
+    fclose(fp);
+    printf("[成功] 从 %s 加载 %d 条日期规则。\n", path, loaded);
+    return loaded;
+}
+
+int loadPrices(const char *path) {
+    FILE *fp = fopen(path, "r");
+    char line[256];
+    int loaded = 0;
+    if (fp == NULL) {
+        printf("[失败] 未找到 %s，将按 370 / 499 兜底计算。\n", path);
+        return 0;
+    }
+    while (fgets(line, sizeof(line), fp) != NULL) {
+        char *f[16];
+        int nf, i, y1, m1, d1, y2, m2, d2;
+        PriceTable t;
+        stripBom(line); trim(line);
+        if (line[0] == '#' || line[0] == '\0') continue;
+        nf = splitCsv(line, f, 16);
+        if (nf < 10) continue;
+        if (sscanf(f[0], "%d-%d-%d", &y1, &m1, &d1) != 3) continue;   /* 表头在此淘汰 */
+        if (sscanf(f[1], "%d-%d-%d", &y2, &m2, &d2) != 3) continue;
+        memset(&t, 0, sizeof(t));
+        t.start.year = y1; t.start.month = m1; t.start.day = d1;
+        t.end.year = y2; t.end.month = m2; t.end.day = d2;
+        for (i = 0; i < 4; i++) {
+            t.price[i] = atoi(f[2 + i]);                      /* 成人全价 */
+            t.child[i] = atoi(f[6 + i]);                      /* 优惠价，0 表示估算 */
+        }
+        t.discount = (nf >= 12) ? atoi(f[10]) : 0;            /* 折扣列可缺省 */
+        if (t.discount <= 0 || t.discount > 100) t.discount = 75;
+        strncpy(t.note, (nf >= 12) ? f[11] : ((nf >= 11) ? f[10] : ""), sizeof(t.note) - 1);
+        priceListPush(t); loaded++;
+    }
+    fclose(fp);
+    printf("[成功] 从 %s 加载 %d 期票价表。\n", path, loaded);
+    return loaded;
+}
+
+/* 把日期规则链表写回文件（覆盖），保留表头与说明 */
+int saveData(const char *path) {
+    FILE *fp = fopen(path, "w");
+    DateNode *p;
+    if (fp == NULL) { printf("[失败] 无法写入 %s。\n", path); return 0; }
+    fprintf(fp, "type,start_date,end_date,tier,name\n");
+    for (p = dateHead; p != NULL; p = p->next)
+        fprintf(fp, "%s,%d-%02d-%02d,%d-%02d-%02d,%d,%s\n",
+                p->data.type, p->data.start.year, p->data.start.month, p->data.start.day,
+                p->data.end.year, p->data.end.month, p->data.end.day,
+                p->data.tier, p->data.name);
+    fclose(fp);
+    printf("[成功] 已保存 %d 条日期规则到 %s。\n", dbCount, path);
+    return 1;
+}
+
+/* 把团体游客名单写入文件（购物车/订单明细） */
+int saveGuests(const char *path) {
+    FILE *fp = fopen(path, "w");
+    GuestNode *p;
+    if (fp == NULL) { printf("[失败] 无法写入 %s。\n", path); return 0; }
+    fprintf(fp, "序号,出生日期,身高(米),年龄,票种,第一日票价,第二日票价\n");
+    for (p = guestHead; p != NULL; p = p->next)
+        fprintf(fp, "%d,%d-%02d-%02d,%.2f,%d,%d,%.2f,%.2f\n",
+                guestCount, p->data.birth.year, p->data.birth.month, p->data.birth.day,
+                p->data.height, p->data.age, p->data.cat, p->data.p1, p->data.p2);
+    fclose(fp);
+    printf("[成功] 已保存 %d 位游客信息到 %s。\n", guestCount, path);
+    return 1;
+}
+
+/* 统计加载结果：各类型条数、覆盖年份区间 */
+void printLoadStats(void) {
+    int n[4] = {0}, ymin = 9999, ymax = 0;
+    char *names[4] = {"holiday", "event", "predict", "workday"};
+    DateNode *p;
+    if (dateHead == NULL) {
+        printf("已加载日期规则：0 条（未找到或文件为空）\n");
+    } else {
+        for (p = dateHead; p != NULL; p = p->next) {
+            int k;
+            for (k = 0; k < 4; k++) if (strcmp(p->data.type, names[k]) == 0) n[k]++;
+            if (p->data.start.year < ymin) ymin = p->data.start.year;
+            if (p->data.end.year   > ymax) ymax = p->data.end.year;
+        }
+        printf("已加载日期规则：%d 条（节假日%d / 活动%d / 预测%d / 调休%d），覆盖 %d~%d 年\n",
+               dbCount, n[0], n[1], n[2], n[3], ymin, ymax);
+    }
+    printf("已加载票价表：%d 期\n\n", ptCount);
+}
