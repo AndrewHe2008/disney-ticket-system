@@ -609,3 +609,244 @@ PriceTable getPriceTable(Date d, int *fallback) {
     *fallback = 1;
     return def;
 }
+
+/* cat: 0=免票 1=常规 2=儿童 3=老年 */
+double dayPrice(int cat, int tier, PriceTable tab) {
+    if (cat == 0) return 0;
+    if (cat == 1) return (double)tab.price[tier];
+    if (tab.child[tier] > 0) return (double)tab.child[tier];  /* 官方公布的优惠价 */
+    return tab.price[tier] * tab.discount / 100.0;            /* 无官方数字则估算 */
+}
+
+int category(double height, int age) {
+    if (height <= 1.0) return 0;
+    if (age >= 65)     return 3;
+    if (height <= 1.4) return 2;
+    return 1;
+}
+
+/* 拼出"[预测]高峰日(国庆)"这样的说明串 */
+void makeLabel(char *out, int tier, const char *name, int predict) {
+    if (name[0]) sprintf(out, "%s%s(%s)", predict ? "[预测]" : "", TIER_NAME[tier], name);
+    else         sprintf(out, "%s%s",     predict ? "[预测]" : "", TIER_NAME[tier]);
+}
+
+/* 拼出票种类别名：能查到官方优惠价就标"官方价"，否则标"7.5折" */
+void makeCatLabel(char *out, int cat, PriceTable tab, int tier) {
+    if (cat == 0) { sprintf(out, "%s(免票)", CAT_NAME[cat]); return; }
+    if (cat == 1) { sprintf(out, "%s(全价)", CAT_NAME[cat]); return; }
+    if (tab.child[tier] > 0) sprintf(out, "%s(官方价)", CAT_NAME[cat]);
+    else sprintf(out, "%s(%.1f折)", CAT_NAME[cat], tab.discount / 10.0);
+}
+
+/* 订单号：SHDR + 入园日 + 当日流水号 */
+void makeOrderId(char *out, Date entry, int seq) {
+    sprintf(out, "SHDR%04d%02d%02d-%03d", entry.year, entry.month, entry.day, seq);
+}
+
+/* 预售窗口 / 过期提示 */
+void checkSaleWindow(Date entry) {
+    int diff = dateDiff(getToday(), entry);
+    if (diff < 0)
+        printf("[提示] 入园日期距今已过去 %d 天，结果仅供核对历史票价。\n", -diff);
+    else if (diff > SALE_WINDOW)
+        printf("[提示] 入园日期距今 %d 天，超出常规预售窗口(约 %d 天)，票价以官方公布为准。\n",
+               diff, SALE_WINDOW);
+}
+
+/* ============================ 功能页 ============================ */
+/* 打印某一天的完整票价信息（等级 + 价格） */
+void printDayDetail(Date d, int cat, const char *tag) {
+    PriceTable tab;
+    int tier, pred, fb;
+    char nm[64] = {0}, label[128] = {0};
+    double p;
+    tab  = getPriceTable(d, &fb);
+    tier = getTier(d, nm, &pred);
+    p    = roundToCent(dayPrice(cat, tier, tab));
+    makeLabel(label, tier, nm, pred);
+    printf("  %s %d-%02d-%02d 星期%s  ", tag, d.year, d.month, d.day, weekdayName(d));
+    printPad(label, 20);
+    printf(" 票价 %8.2f 元\n", p);
+}
+
+/* ---- 功能 1：单人购票 ---- */
+void pageSingle(int *seq) {
+    Date birth, entry, entry2;
+    double height, p1 = 0, p2 = 0, total;
+    int type, age, cat, t1, t2, pr1, pr2, fb1, fb2, custom;
+    char n1[64] = {0}, n2[64] = {0}, label[128] = {0}, catLab[64] = {0}, oid[32] = {0};
+    PriceTable tab1, tab2;
+
+    printf("\n========== 单人购票计算 ==========\n");
+    birth  = inputDate("请输入出生日期(yyyy-mm-dd): ");
+    height = inputHeight();
+    for (;;) {
+        entry = inputDate("请输入入园日期(yyyy-mm-dd 或 today): ");
+        if (dateCmp(entry, birth) >= 0) break;
+        printf("    入园日期不能早于出生日期，请重新输入\n");
+    }
+    type = inputInt("请输入票的类型(1:单日票 2:二天连票): ", 1, 2);
+
+    age  = calcAge(birth, entry);
+    cat  = category(height, age);
+    tab1 = getPriceTable(entry, &fb1);
+    t1   = getTier(entry, n1, &pr1);
+    p1   = roundToCent(dayPrice(cat, t1, tab1));
+    total = p1;
+    makeCatLabel(catLab, cat, tab1, t1);
+    printf("\n游客信息：出生 %d-%02d-%02d，入园时 %d 周岁，身高 %.2f 米 → %s\n",
+           birth.year, birth.month, birth.day, age, height, catLab);
+    if (!hasDataForYear(entry.year))
+        printf("[提示] %d 年节假日数据未收录，只按 周末 / 暑期 判定，忽略未知的园区活动日。\n",
+               entry.year);
+    checkSaleWindow(entry);
+    if (fb1) printf("[提示] 该日期不在票价表收录区间内，按最新一期票价计算。\n");
+    if (tab1.note[0]) printf("适用票价表：%s\n", tab1.note);
+
+    printf("\n----- 票价明细 -----\n");
+    printDayDetail(entry, cat, "入园日");
+
+    if (type == 2) {                                     /* 二天连票 */
+        entry2 = nextDay(entry);
+        custom = inputYesNo("第二日默认取次日，是否自定义第二日？(y/N): ");
+        if (custom) {
+            for (;;) {
+                entry2 = inputDate("请输入第二日入园日期(yyyy-mm-dd): ");
+                if (dateCmp(entry2, entry) > 0) break;
+                printf("    第二日必须晚于第一日，请重新输入\n");
+            }
+            printf("    [注] 自定义第二日为扩展功能，题目规则为连续两天。\n");
+        }
+        tab2 = getPriceTable(entry2, &fb2);
+        t2   = getTier(entry2, n2, &pr2);
+        p2   = roundToCent(dayPrice(cat, t2, tab2));
+        printDayDetail(entry2, cat, "次日  ");
+        total = roundToCent((p1 + p2) * 0.95);
+        printf("  二天连票优惠：两日合计 %.2f x 0.95 = %.2f 元（省 %.2f 元）\n",
+               p1 + p2, total, p1 + p2 - total);
+    }
+
+    printf("\n应付总票价: %.2f 元\n", total);
+    makeOrderId(oid, entry, ++(*seq));
+    printf("订单号: %s\n", oid);
+}
+
+/* ---- 功能 2：多人团体购票 ---- */
+void pageGroup(int *seq) {
+    GuestNode *gn, *g;
+    Date entry, entry2;
+    int n, i, type, fb, custom, dummy, tbase, pr;
+    double sum1 = 0, sum2 = 0, total, saved = 0;
+    PriceTable tab;
+    char catLab[64] = {0}, oid[32] = {0}, nb[64] = {0};
+    int cols[6];
+
+    printf("\n========== 多人团体购票 ==========\n");
+    n     = inputInt("请输入购票人数(1~20): ", 1, MAX_GUESTS);
+    entry = inputDate("请输入入园日期(yyyy-mm-dd 或 today): ");
+    type  = inputInt("请输入票的类型(1:单日票 2:二天连票): ", 1, 2);
+
+    printf("\n----- 逐位录入游客信息 -----\n");
+    guestListClear();                                    /* 清空上一轮名单 */
+    for (i = 0; i < n; i++) {
+        Guest one;
+        printf("第 %d 位游客：\n", i + 1);
+        for (;;) {
+            one.birth = inputDate("    出生日期(yyyy-mm-dd): ");
+            if (dateCmp(entry, one.birth) >= 0) break;
+            printf("    出生日期不能晚于入园日期，请重新输入\n");
+        }
+        one.height = inputHeight();
+        one.age    = calcAge(one.birth, entry);
+        one.cat    = category(one.height, one.age);
+        one.p1     = 0;
+        one.p2     = 0;
+        guestListAppend(one);
+    }
+    printf("[成功] 已录入 %d 位游客信息。\n", guestCount);
+
+    tab    = getPriceTable(entry, &fb);
+    tbase  = getTier(entry, nb, &pr);
+    entry2 = nextDay(entry);
+    if (type == 2) {
+        custom = inputYesNo("第二日默认取次日，是否自定义第二日？(y/N): ");
+        if (custom) {
+            for (;;) {
+                entry2 = inputDate("请输入第二日入园日期(yyyy-mm-dd): ");
+                if (dateCmp(entry2, entry) > 0) break;
+                printf("    第二日必须晚于第一日，请重新输入\n");
+            }
+        }
+    }
+
+    i = 0;
+    for (gn = guestHead; gn != NULL; gn = gn->next) {    /* 遍历链表逐人计算 */
+        PriceTable tb;
+        int t1, t2, pr;
+        i++;
+        tb = getPriceTable(entry, &dummy);
+        t1 = getTier(entry, nb, &pr);
+        gn->data.p1 = roundToCent(dayPrice(gn->data.cat, t1, tb));
+        if (type == 2) {
+            tb = getPriceTable(entry2, &dummy);
+            t2 = getTier(entry2, nb, &pr);
+            gn->data.p2 = roundToCent(dayPrice(gn->data.cat, t2, tb));
+        }
+        sum1 += gn->data.p1;
+        sum2 += gn->data.p2;
+    }
+
+    total = sum1 + sum2;
+    if (type == 2) {                                     /* 二天连票 95 折 */
+        total = roundToCent(total * 0.95);
+        saved = sum1 + sum2 - total;
+    }
+#if ENABLE_GROUP_DISCOUNT
+    if (n >= GROUP_MIN_PERSONS) {                        /* 扩展：团体额外优惠 */
+        double before = total;
+        total = roundToCent(total * GROUP_DISCOUNT_RATE);
+        saved += before - total;
+        printf("\n[扩展功能] 团体 %d 人及以上，额外享受 95 折（题目规则中无此项）\n",
+               GROUP_MIN_PERSONS);
+    }
+#else
+    printf("\n[注] 团体优惠为扩展功能，当前未启用，团体票价 = 各人票价之和。\n");
+#endif
+
+    cols[0] = 4; cols[1] = 12; cols[2] = 6; cols[3] = 8; cols[4] = 14;
+    cols[5] = (type == 2) ? 22 : 12;
+    printf("\n----- 团体订单明细 -----\n");
+    printSepLine(cols, 6);
+    printRowStart();
+    printCell("序号", cols[0]);     printCell("出生日期", cols[1]);
+    printCell("年龄", cols[2]);     printCell("身高", cols[3]);
+    printCell("票种", cols[4]);
+    printCell((type == 2) ? "第一日/第二日(元)" : "票价(元)", cols[5]);
+    printf("\n");
+    printSepLine(cols, 6);
+    i = 0;
+    for (g = guestHead; g != NULL; g = g->next) {
+        char tmp[64];
+        sprintf(tmp, "%d", ++i);
+        printRowStart();
+        printCell(tmp, cols[0]);
+        sprintf(tmp, "%d-%02d-%02d", g->data.birth.year, g->data.birth.month, g->data.birth.day);
+        printCell(tmp, cols[1]);
+        sprintf(tmp, "%d岁", g->data.age);      printCell(tmp, cols[2]);
+        sprintf(tmp, "%.2fm", g->data.height);  printCell(tmp, cols[3]);
+        makeCatLabel(catLab, g->data.cat, tab, tbase); printCell(catLab, cols[4]);
+        if (type == 2) sprintf(tmp, "%.2f / %.2f", g->data.p1, g->data.p2);
+        else           sprintf(tmp, "%.2f", g->data.p1);
+        printCellRight(tmp, cols[5]);
+        printf("\n");
+    }
+    printSepLine(cols, 6);
+    printf("\n人数合计: %d 人 | 第一日小计: %.2f 元", n, sum1);
+    if (type == 2) printf(" | 第二日小计: %.2f 元", sum2);
+    printf("\n应付总额: %.2f 元", total);
+    if (saved > 0) printf("（已优惠 %.2f 元）", saved);
+    makeOrderId(oid, entry, ++(*seq));
+    printf("\n订单号: %s\n", oid);
+}
+
