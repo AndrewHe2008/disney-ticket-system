@@ -493,3 +493,62 @@ void pauseEnter(void) {
     clearInput();
     printf("\n");
 }
+
+/* ============================ 输出（UTF-8 宽度感知对齐） ============================ */
+/* 计算显示宽度：中日韩全角字符占 2 列，ASCII 占 1 列 */
+int u8Width(const char *s) {
+    int w = 0, i = 0;
+    while (s[i] != '\0') {
+        unsigned char c = (unsigned char)s[i];
+        long cp; int adv, wide;
+        if      (c <  0x80) { cp = c; adv = 1; }
+        else if (c >= 0xF0) { cp = ((long)(c & 0x07) << 18) | ((long)(s[i+1] & 0x3F) << 12) |
+                                   ((long)(s[i+2] & 0x3F) << 6) | (s[i+3] & 0x3F); adv = 4; }
+        else if (c >= 0xE0) { cp = ((long)(c & 0x0F) << 12) | ((long)(s[i+1] & 0x3F) << 6) |
+                                   (s[i+2] & 0x3F); adv = 3; }
+        else if (c >= 0xC0) { cp = ((long)(c & 0x1F) << 6) | (s[i+1] & 0x3F); adv = 2; }
+        else                { cp = c; adv = 1; }
+        wide = (cp >= 0x1100 && cp <= 0x115F) || (cp >= 0x2E80 && cp <= 0xA4CF) ||
+               (cp >= 0xAC00 && cp <= 0xD7A3) || (cp >= 0xF900 && cp <= 0xFAFF) ||
+               (cp >= 0xFE30 && cp <= 0xFE6F) || (cp >= 0xFF00 && cp <= 0xFF60) ||
+               (cp >= 0xFFE0 && cp <= 0xFFE6) || (cp >= 0x20000);
+        w += wide ? 2 : 1;
+        i += adv;
+    }
+    return w;
+}
+
+void printPad(const char *s, int width) {                 /* 左对齐 */
+    int pad = width - u8Width(s);
+    printf("%s", s);
+    if (pad > 0) printf("%*s", pad, "");
+}
+
+void printPadRight(const char *s, int width) {            /* 右对齐 */
+    int pad = width - u8Width(s);
+    if (pad > 0) printf("%*s", pad, "");
+    printf("%s", s);
+}
+
+void printSepLine(int cols[], int n) {
+    int i, j;
+    putchar('+');
+    for (i = 0; i < n; i++) {
+        for (j = 0; j < cols[i] + 2; j++) putchar('-');
+        putchar('+');
+    }
+    putchar('\n');
+}
+
+void printCell(const char *s, int width) {
+    putchar(' '); printPad(s, width); printf(" |");
+}
+
+void printCellRight(const char *s, int width) {
+    putchar(' '); printPadRight(s, width); printf(" |");
+}
+
+void printRowStart(void) { putchar('|'); }   /* 行首竖线，与分隔线的 '+' 对齐 */
+
+/* 四舍五入到分，避免 824.999999 这类浮点抖动 */
+double roundToCent(double v) { return (double)(long long)(v * 100.0 + 0.5) / 100.0; }
