@@ -552,3 +552,60 @@ void printRowStart(void) { putchar('|'); }   /* 行首竖线，与分隔线的 '
 
 /* 四舍五入到分，避免 824.999999 这类浮点抖动 */
 double roundToCent(double v) { return (double)(long long)(v * 100.0 + 0.5) / 100.0; }
+
+/* ============================ 票价等级与价格 ============================ */
+int hasDataForYear(int y) {
+    DateNode *p;
+    for (p = dateHead; p != NULL; p = p->next)
+        if (p->data.start.year <= y && y <= p->data.end.year) return 1;
+    return 0;
+}
+
+/* 判定等级：数据文件命中 > 周末 / 暑期。
+   workday(调休补班日)命中时该周末按平日计；predict=1 表示命中项来自预测数据 */
+int getTier(Date d, char *matched, int *predict) {
+    DateNode *p;
+    int t = 0, workdayHit = 0;
+    long k = dateKey(d);
+    matched[0] = '\0';
+    *predict = 0;
+    for (p = dateHead; p != NULL; p = p->next) {
+        if (k < dateKey(p->data.start) || k > dateKey(p->data.end)) continue;
+        if (strcmp(p->data.type, "workday") == 0) {
+            workdayHit = 1;
+            if (t == 0 && matched[0] == '\0') strcpy(matched, p->data.name);
+            continue;
+        }
+        if (p->data.tier > t) {
+            t = p->data.tier;
+            strcpy(matched, p->data.name);
+            *predict = (strcmp(p->data.type, "predict") == 0);
+        }
+    }
+    if (t >= 3) return t;                                     /* 特别高峰日优先级最高 */
+    if (!workdayHit && (weekday(d) == 5 || weekday(d) == 6) && t < 2) {
+        t = 2; strcpy(matched, "周末"); *predict = 0;
+    }
+    if ((d.month == 7 || d.month == 8) && t < 2) {            /* 暑期 */
+        t = 2; strcpy(matched, "暑期"); *predict = 0;
+    }
+    return t;
+}
+
+/* 取该日期适用的票价表；未收录则取最新一期，全无则内置开园两级票价 */
+PriceTable getPriceTable(Date d, int *fallback) {
+    PriceNode *p;
+    long k = dateKey(d);
+    PriceTable def;
+    *fallback = 0;
+    for (p = priceHead; p != NULL; p = p->next)
+        if (k >= dateKey(p->data.start) && k <= dateKey(p->data.end)) return p->data;
+    if (priceHead != NULL) { *fallback = 1; return priceHead->data; }  /* 头结点为最新一期 */
+    memset(&def, 0, sizeof(def));
+    def.price[0] = 370; def.price[1] = 370; def.price[2] = 499; def.price[3] = 499;
+    def.child[0] = 280; def.child[1] = 280; def.child[2] = 375; def.child[3] = 375;
+    def.discount = 75;
+    strcpy(def.note, "内置兜底票价(开园两级)");
+    *fallback = 1;
+    return def;
+}
