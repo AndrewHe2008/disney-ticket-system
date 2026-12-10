@@ -850,3 +850,252 @@ void pageGroup(int *seq) {
     printf("\n订单号: %s\n", oid);
 }
 
+/* ---- 功能 3：票价日历 ---- */
+void pageCalendar(void) {
+    Date d, first;
+    int y, m, i, col, ndays, cnt[4], tier, pred, fb;
+    PriceTable tab;
+    char nm[64] = {0};
+    double sum = 0;
+
+    printf("\n========== 票价日历 ==========\n");
+    y = inputInt("请输入年份(1900~2100): ", 1900, 2100);
+    m = inputInt("请输入月份(1~12): ", 1, 12);
+
+    for (i = 0; i < 4; i++) cnt[i] = 0;
+    first.year = y; first.month = m; first.day = 1;
+    ndays = daysInMonth(y, m);
+
+    printf("\n          %d 年 %d 月 票价日历（成人常规票）\n", y, m);
+    printf("  日    一    二    三    四    五    六\n");
+    col = (weekday(first) + 1) % 7;                      /* 换成"周日为第一列" */
+    for (i = 0; i < col; i++) printf("      ");
+    for (d = first, i = 1; i <= ndays; i++) {
+        d.day = i;
+        tier  = getTier(d, nm, &pred);
+        cnt[tier]++;
+        tab = getPriceTable(d, &fb);
+        sum += tab.price[tier];
+        printf("  %2d%c ", i, TIER_MARK[tier]);
+        if (++col % 7 == 0) printf("\n");
+    }
+    if (col % 7 != 0) printf("\n");
+
+    printf("\n图例：'.' 常规日   '+' 特别常规日   '*' 高峰日   '#' 特别高峰日\n");
+    tab = getPriceTable(first, &fb);
+    for (i = 0; i < 4; i++) {
+        printf("      %c %s：%2d 天，成人 %.2f 元/天",
+               TIER_MARK[i], TIER_NAME[i], cnt[i], (double)tab.price[i]);
+        if (tab.child[i] > 0) printf("，优惠价 %.2f 元", (double)tab.child[i]);
+        printf("\n");
+    }
+    printf("\n本月合计：成人单日票若天天入园共 %.2f 元（票价表：%s）\n", sum,
+           tab.note[0] ? tab.note : "无");
+    if (!hasDataForYear(y))
+        printf("[提示] %d 年节假日未收录，日历中仅体现 周末 / 暑期 规则。\n", y);
+}
+
+/* ---- 功能 4：最优入园日推荐 ---- */
+void pageBestDays(void) {
+    DayInfo list[MAX_SCAN_DAYS];
+    Date today, d;
+    int days, i, j, n, tier, pred, fb, weekendOnly, show;
+    PriceTable tab;
+    char nm[64] = {0};
+    double maxP;
+    int cols[4];
+
+    printf("\n========== 最优入园日推荐 ==========\n");
+    days        = inputInt("扫描未来多少天(1~366): ", 1, MAX_SCAN_DAYS);
+    weekendOnly = inputYesNo("是否只看周末？(y/N): ");
+
+    today = getToday();
+    n = 0;
+    for (i = 0; i < days; i++) {
+        d = addDays(today, i);
+        if (weekendOnly && weekday(d) != 5 && weekday(d) != 6) continue;
+        tab = getPriceTable(d, &fb);
+        tier = getTier(d, nm, &pred);
+        list[n].d = d; list[n].tier = tier; list[n].price = (double)tab.price[tier];
+        n++;
+    }
+    if (n == 0) { printf("该条件下没有可推荐日期。\n"); return; }
+
+    for (i = 1; i < n; i++) {                            /* 插入排序：价格升序 */
+        DayInfo key = list[i];
+        j = i - 1;
+        while (j >= 0 && (list[j].price > key.price ||
+               (list[j].price == key.price && dateCmp(list[j].d, key.d) > 0))) {
+            list[j + 1] = list[j];
+            j--;
+        }
+        list[j + 1] = key;
+    }
+
+    maxP = list[n - 1].price;
+    show = (n < 8) ? n : 8;
+    cols[0] = 12; cols[1] = 6; cols[2] = 14; cols[3] = 12;
+    printf("\n----- 最便宜的 %d 天（扫描 %d 天，自 %d-%02d-%02d 起）-----\n",
+           show, days, today.year, today.month, today.day);
+    printSepLine(cols, 4);
+    printRowStart();
+    printCell("日期", cols[0]);     printCell("星期", cols[1]);
+    printCell("票价等级", cols[2]); printCell("成人票价", cols[3]);
+    printf("\n");
+    printSepLine(cols, 4);
+    for (i = 0; i < show; i++) {
+        char tmp[64], lab[128];
+        d = list[i].d;
+        sprintf(tmp, "%d-%02d-%02d", d.year, d.month, d.day);
+        printRowStart();
+        printCell(tmp, cols[0]);
+        sprintf(tmp, "星期%s", weekdayName(d)); printCell(tmp, cols[1]);
+        makeLabel(lab, list[i].tier, "", 0);    printCell(lab, cols[2]);
+        sprintf(tmp, "%.2f", list[i].price);    printCellRight(tmp, cols[3]);
+        printf("\n");
+    }
+    printSepLine(cols, 4);
+    printf("\n窗口内最高价 %.2f 元，选最便宜的一天每人可省 %.2f 元。\n",
+           maxP, maxP - list[0].price);
+    printf("（以上为成人常规票价格；儿童/老人按票价表折扣计算）\n");
+}
+
+/* ---- 功能 5：特定日期一览 ---- */
+void pageListDates(void) {
+    int y, i, n, cnt[4];
+    DateRange *arr;
+    DateNode *p;
+    int cols[5];
+
+    printf("\n========== 特定日期一览 ==========\n");
+    y = inputInt("请输入要查询的年份: ", 1900, 2100);
+    n = 0;
+    for (p = dateHead; p != NULL; p = p->next)
+        if (p->data.start.year <= y && y <= p->data.end.year) n++;
+    if (n == 0) { printf("[失败] %d 年在数据文件中没有任何记录。\n", y); return; }
+    arr = (DateRange *)malloc(sizeof(DateRange) * n);
+    if (arr == NULL) { printf("[失败] 内存不足。\n"); return; }
+    i = 0;
+    for (p = dateHead; p != NULL; p = p->next)
+        if (p->data.start.year <= y && y <= p->data.end.year) arr[i++] = p->data;
+
+    for (i = 1; i < n; i++) {                            /* 插入排序：按起始日期 */
+        DateRange key = arr[i];
+        int j = i - 1;
+        while (j >= 0 && dateCmp(arr[j].start, key.start) > 0) {
+            arr[j + 1] = arr[j]; j--;
+        }
+        arr[j + 1] = key;
+    }
+
+    for (i = 0; i < 4; i++) cnt[i] = 0;
+    cols[0] = 10; cols[1] = 12; cols[2] = 12; cols[3] = 6; cols[4] = 22;
+    printf("\n----- %d 年共 %d 条特定日期记录 -----\n", y, n);
+    printSepLine(cols, 5);
+    printRowStart();
+    printCell("类型", cols[0]); printCell("开始", cols[1]); printCell("结束", cols[2]);
+    printCell("天数", cols[3]); printCell("等级 / 名称", cols[4]);
+    printf("\n");
+    printSepLine(cols, 5);
+    for (i = 0; i < n; i++) {
+        char tmp[64];
+        DateRange r = arr[i];
+        int which = 0;
+        if (strcmp(r.type, "event") == 0)   which = 1;
+        else if (strcmp(r.type, "predict") == 0) which = 2;
+        else if (strcmp(r.type, "workday") == 0) which = 3;
+        cnt[which]++;
+        printRowStart();
+        printCell(TYPE_CN[which], cols[0]);
+        sprintf(tmp, "%d-%02d-%02d", r.start.year, r.start.month, r.start.day);
+        printCell(tmp, cols[1]);
+        sprintf(tmp, "%d-%02d-%02d", r.end.year, r.end.month, r.end.day);
+        printCell(tmp, cols[2]);
+        sprintf(tmp, "%d", dateDiff(r.start, r.end) + 1);
+        printCellRight(tmp, cols[3]);
+        if (which == 3) sprintf(tmp, "按平日计 %s", r.name);
+        else            sprintf(tmp, "%s %s", TIER_NAME[r.tier], r.name);
+        printCell(tmp, cols[4]);
+        printf("\n");
+    }
+    printSepLine(cols, 5);
+    printf("\n统计：节假日 %d 条 / 园区活动 %d 条 / 预测 %d 条 / 调休补班 %d 条\n",
+           cnt[0], cnt[1], cnt[2], cnt[3]);
+    if (!hasDataForYear(y)) printf("[提示] %d 年未收录，程序将只按周末 / 暑期判定。\n", y);
+    free(arr);
+}
+
+/* ---- 功能 6：历年票价表一览 ---- */
+void pagePriceTables(void) {
+    PriceNode *p;
+    int j;
+    int cols[7];
+
+    printf("\n========== 历年票价表一览 ==========\n");
+    if (priceHead == NULL) { printf("[失败] 未加载到票价数据。\n"); return; }
+    cols[0] = 12; cols[1] = 12; cols[2] = 8; cols[3] = 10; cols[4] = 8;
+    cols[5] = 10; cols[6] = 16;
+    printSepLine(cols, 7);
+    printRowStart();
+    printCell("生效起", cols[0]);   printCell("生效止", cols[1]);
+    printCell("常规日", cols[2]);   printCell("特别常规", cols[3]);
+    printCell("高峰日", cols[4]);   printCell("特别高峰", cols[5]);
+    printCell("优惠口径", cols[6]);
+    printf("\n");
+    printSepLine(cols, 7);
+    for (p = priceHead; p != NULL; p = p->next) {
+        char tmp[96];
+        sprintf(tmp, "%d-%02d-%02d", p->data.start.year, p->data.start.month, p->data.start.day);
+        printRowStart();
+        printCell(tmp, cols[0]);
+        sprintf(tmp, "%d-%02d-%02d", p->data.end.year, p->data.end.month, p->data.end.day);
+        printCell(tmp, cols[1]);
+        for (j = 0; j < 4; j++) {
+            sprintf(tmp, "%d", p->data.price[j]);
+            printCellRight(tmp, cols[2 + j]);
+        }
+        if (p->data.child[0] > 0) sprintf(tmp, "官方价%d元/%.1f折", p->data.child[0], p->data.discount / 10.0);
+        else                      sprintf(tmp, "估算%.1f折", p->data.discount / 10.0);
+        printCell(tmp, cols[6]);
+        printf("\n");
+    }
+    printSepLine(cols, 7);
+    printf("\n各期备注：\n");
+    for (p = priceHead; p != NULL; p = p->next)
+        printf("  %d-%02d-%02d ~ %d-%02d-%02d：%s\n",
+               p->data.start.year, p->data.start.month, p->data.start.day,
+               p->data.end.year, p->data.end.month, p->data.end.day, p->data.note);
+    printf("\n说明：优惠价列填 0 的期次没有官方数字，程序按 全价 x 折扣率 估算；\n");
+    printf("      2016 年开园时官方公布儿童/老人 280（平日）、375（高峰日），已直接采用。\n");
+}
+
+/* ---- 功能 7：规则说明 ---- */
+void pageRules(void) {
+    printf("\n========== 购票规则说明 ==========\n");
+    printf("\n【一、题目给定的规则（2016 开园票价口径）】\n");
+    printf("  1. 平日票 370 元，高峰日票 499 元\n");
+    printf("  2. 高峰日 = 节假日 / 周末 / 暑期(7、8 月)\n");
+    printf("  3. 常规票：身高 1.4 米以上且 65 周岁以下，全价\n");
+    printf("  4. 儿童票：身高 1.0~1.4 米；老年票：65 周岁及以上；均按优惠价或七五折\n");
+    printf("  5. 婴幼儿：身高不超过 1.0 米，免票\n");
+    printf("  6. 二天连票：两天票价合计 x 0.95\n");
+    printf("\n【二、程序的处理顺序（先分等级，再查价格）】\n");
+    printf("  第一步：算周岁（生日未到减 1 岁）\n");
+    printf("  第二步：按身高与年龄判定票种（免票 > 老年 > 儿童 > 常规）\n");
+    printf("  第三步：查 tickets.csv 判定票价等级\n");
+    printf("          特别高峰日(3) > 数据文件命中 > 周末 > 暑期 > 常规日(0)\n");
+    printf("          命中 workday(调休补班日)时，该周末按平日计\n");
+    printf("  第四步：查 prices.csv 取该日期所属期次的票价\n");
+    printf("  第五步：套用优惠价与二天连票折扣\n");
+    printf("\n【三、关于实际票价】\n");
+    printf("  题目表格是 2016 年 6 月开园时的两级票价，上海迪士尼已多次调价，\n");
+    printf("  现行体系为常规日 475 元 ~ 特别高峰日 799 元（见『历年票价表』功能）。\n");
+    printf("  本程序按入园日期自动选用当期票价，既能还原作业答案，也能算现在的价格。\n");
+    printf("\n【四、未来年份的处理】\n");
+    printf("  已收录年份：按数据文件精确判定；预测年份：type=predict，标注 [预测]\n");
+    printf("  未收录年份：只按 周末 / 暑期 判定，忽略未知的园区特别活动日并提示\n");
+    printf("  调休补班安排每年 11 月才公布，无法预测，故未收录年份不含此项\n");
+    printf("\n【五、数据文件维护】\n");
+    printf("  新增节假日或活动：往 tickets.csv 追加一行，程序无需重新编译；\n");
+    printf("  调整票价或折扣  ：修改 prices.csv 对应行即可。\n");
+}
