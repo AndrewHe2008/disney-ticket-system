@@ -1099,3 +1099,244 @@ void pageRules(void) {
     printf("  新增节假日或活动：往 tickets.csv 追加一行，程序无需重新编译；\n");
     printf("  调整票价或折扣  ：修改 prices.csv 对应行即可。\n");
 }
+
+/* ==================== 基本功能：查询 / 增加 / 删除 / 修改 / 排序 / 统计 ==================== */
+/* ---- 功能 9：查询日期规则（支持按名称/类型/编号查询，输出"未找到"提示） ---- */
+void pageQueryDates(void) {
+    char key[64];
+    int by, found = 0, i;
+    DateNode *p;
+    int cols[6];
+
+    printf("\n========== 查询日期规则 ==========\n");
+    printf("  1-按名称关键字   2-按类型   3-按编号\n");
+    by = inputInt("请选择查询方式(1~3): ", 1, 3);
+    if (by == 3) {
+        printf("记录编号范围：1~%d\n", dbCount);
+        i = inputInt("请输入编号: ", 1, dbCount > 0 ? dbCount : 1);
+        p = dateListAt(i);
+        if (p == NULL) { printf("[失败] 未找到编号为 %d 的记录。\n", i); return; }
+        p = p->next ? NULL : p;  /* 单独展示，下面用临时指针 */
+        cols[0] = 6; cols[1] = 12; cols[2] = 12; cols[3] = 10; cols[4] = 10; cols[5] = 24;
+        printSepLine(cols, 6);
+        printRowStart(); printCell("编号", cols[0]); printCell("类型", cols[1]);
+        printCell("开始", cols[2]); printCell("结束", cols[3]);
+        printCell("等级", cols[4]); printCell("名称", cols[5]); printf("\n");
+        printSepLine(cols, 6);
+        {
+            char tmp[64];
+            DateRange r = dateListAt(i)->data;
+            sprintf(tmp, "%d", i); printRowStart(); printCell(tmp, cols[0]);
+            printCell(r.type, cols[1]);
+            sprintf(tmp, "%d-%02d-%02d", r.start.year, r.start.month, r.start.day); printCell(tmp, cols[2]);
+            sprintf(tmp, "%d-%02d-%02d", r.end.year, r.end.month, r.end.day); printCell(tmp, cols[3]);
+            printCell(TIER_NAME[r.tier], cols[4]); printCell(r.name, cols[5]); printf("\n");
+        }
+        printSepLine(cols, 6);
+        printf("[成功] 找到 1 条记录。\n");
+        return;
+    }
+    printf("请输入关键字: ");
+    if (!readLine(key, sizeof(key))) return;
+    if (key[0] == '\0') { printf("[失败] 关键字不能为空。\n"); return; }
+    cols[0] = 6; cols[1] = 12; cols[2] = 12; cols[3] = 10; cols[4] = 10; cols[5] = 24;
+    printSepLine(cols, 6);
+    printRowStart(); printCell("编号", cols[0]); printCell("类型", cols[1]);
+    printCell("开始", cols[2]); printCell("结束", cols[3]);
+    printCell("等级", cols[4]); printCell("名称", cols[5]); printf("\n");
+    printSepLine(cols, 6);
+    i = 0;
+    for (p = dateHead; p != NULL; p = p->next) {
+        int hit = (by == 1) ? (strstr(p->data.name, key) != NULL)
+                            : (strcmp(p->data.type, key) == 0);
+        if (!hit) continue;
+        char tmp[64];
+        i++; found++;
+        sprintf(tmp, "%d", i); printRowStart(); printCell(tmp, cols[0]);
+        printCell(p->data.type, cols[1]);
+        sprintf(tmp, "%d-%02d-%02d", p->data.start.year, p->data.start.month, p->data.start.day); printCell(tmp, cols[2]);
+        sprintf(tmp, "%d-%02d-%02d", p->data.end.year, p->data.end.month, p->data.end.day); printCell(tmp, cols[3]);
+        printCell(TIER_NAME[p->data.tier], cols[4]); printCell(p->data.name, cols[5]); printf("\n");
+    }
+    printSepLine(cols, 6);
+    if (found == 0) printf("[失败] 未找到匹配的记录（关键字：%s）。\n", key);
+    else printf("[成功] 找到 %d 条记录。\n", found);
+}
+
+/* ---- 功能 10：增加日期规则 ---- */
+void pageAddDate(void) {
+    DateRange r;
+    char line[128];
+    printf("\n========== 增加日期规则 ==========\n");
+    printf("类型(holiday/event/predict/workday): ");
+    if (!readLine(line, sizeof(line))) return;
+    strncpy(r.type, line, sizeof(r.type) - 1);
+    if (strcmp(r.type, "holiday") && strcmp(r.type, "event") &&
+        strcmp(r.type, "predict") && strcmp(r.type, "workday")) {
+        printf("[失败] 类型非法，应为 holiday/event/predict/workday。\n"); return;
+    }
+    r.start = inputDate("开始日期: ");
+    r.end   = inputDate("结束日期: ");
+    if (dateCmp(r.start, r.end) > 0) {
+        printf("[失败] 开始日期晚于结束日期，增加失败。\n"); return;
+    }
+    r.tier = inputInt("票价等级(0~3): ", 0, 3);
+    printf("名称: ");
+    if (!readLine(line, sizeof(line))) return;
+    strncpy(r.name, line, sizeof(r.name) - 1);
+    dateListPush(r);
+    printf("[成功] 已增加记录：%s %d-%02d-%02d ~ %d-%02d-%02d（当前共 %d 条）。\n",
+           r.name, r.start.year, r.start.month, r.start.day,
+           r.end.year, r.end.month, r.end.day, dbCount);
+}
+
+/* ---- 功能 11：删除日期规则 ---- */
+void pageDeleteDate(void) {
+    int i;
+    DateNode *p;
+    printf("\n========== 删除日期规则 ==========\n");
+    if (dateHead == NULL) { printf("[失败] 链表为空，无可删除记录。\n"); return; }
+    printf("当前共 %d 条记录，编号 1~%d\n", dbCount, dbCount);
+    i = inputInt("请输入要删除的编号: ", 1, dbCount);
+    p = dateListAt(i);
+    if (p == NULL) { printf("[失败] 编号不存在。\n"); return; }
+    printf("待删除：%s | %s | %d-%02d-%02d ~ %d-%02d-%02d\n",
+           p->data.name, p->data.type, p->data.start.year, p->data.start.month, p->data.start.day,
+           p->data.end.year, p->data.end.month, p->data.end.day);
+    if (!inputYesNo("确认删除？(y/N): ")) { printf("[失败] 已取消删除。\n"); return; }
+    if (dateListRemoveAt(i)) printf("[成功] 删除完成，当前剩余 %d 条记录。\n", dbCount);
+    else printf("[失败] 删除失败。\n");
+}
+
+/* ---- 功能 12：修改日期规则 ---- */
+void pageModifyDate(void) {
+    int i, field;
+    DateNode *p;
+    char line[128];
+    printf("\n========== 修改日期规则 ==========\n");
+    if (dateHead == NULL) { printf("[失败] 链表为空，无可修改记录。\n"); return; }
+    printf("当前共 %d 条记录，编号 1~%d\n", dbCount, dbCount);
+    i = inputInt("请输入要修改的编号: ", 1, dbCount);
+    p = dateListAt(i);
+    if (p == NULL) { printf("[失败] 编号不存在。\n"); return; }
+    printf("当前记录：%s | %s | 等级%d | %d-%02d-%02d ~ %d-%02d-%02d\n",
+           p->data.name, p->data.type, p->data.tier,
+           p->data.start.year, p->data.start.month, p->data.start.day,
+           p->data.end.year, p->data.end.month, p->data.end.day);
+    printf("  1-名称  2-类型  3-等级  4-开始日期  5-结束日期\n");
+    field = inputInt("请选择修改字段(1~5): ", 1, 5);
+    switch (field) {
+    case 1:
+        printf("新名称: ");
+        if (!readLine(line, sizeof(line))) return;
+        strncpy(p->data.name, line, sizeof(p->data.name) - 1); break;
+    case 2:
+        printf("新类型(holiday/event/predict/workday): ");
+        if (!readLine(line, sizeof(line))) return;
+        if (strcmp(line,"holiday") && strcmp(line,"event") &&
+            strcmp(line,"predict") && strcmp(line,"workday")) {
+            printf("[失败] 类型非法，未修改。\n"); return;
+        }
+        strncpy(p->data.type, line, sizeof(p->data.type) - 1); break;
+    case 3:
+        p->data.tier = inputInt("新等级(0~3): ", 0, 3); break;
+    case 4:
+        p->data.start = inputDate("新开始日期: ");
+        if (dateCmp(p->data.start, p->data.end) > 0) {
+            printf("[失败] 开始日期不能晚于结束日期，未修改。\n"); return;
+        }
+        break;
+    case 5:
+        p->data.end = inputDate("新结束日期: ");
+        if (dateCmp(p->data.start, p->data.end) > 0) {
+            printf("[失败] 结束日期不能早于开始日期，未修改。\n"); return;
+        }
+        break;
+    }
+    printf("[成功] 修改完成：%s | %s | 等级%d | %d-%02d-%02d ~ %d-%02d-%02d\n",
+           p->data.name, p->data.type, p->data.tier,
+           p->data.start.year, p->data.start.month, p->data.start.day,
+           p->data.end.year, p->data.end.month, p->data.end.day);
+}
+
+/* ---- 功能 13：对单链表排序（冒泡/交换结点数据） ---- */
+void pageSortDates(void) {
+    int by, swapped, i;
+    DateNode *p, *q;
+    printf("\n========== 日期规则排序 ==========\n");
+    printf("  1-按开始日期  2-按等级  3-按类型\n");
+    by = inputInt("请选择排序字段(1~3): ", 1, 3);
+    for (p = dateHead; p != NULL; p = p->next) {
+        for (q = p->next; q != NULL; q = q->next) {
+            int less;
+            if      (by == 1) less = dateCmp(p->data.start, q->data.start) > 0;
+            else if (by == 2) less = (p->data.tier < q->data.tier);
+            else              less = (strcmp(p->data.type, q->data.type) > 0);
+            if (less) { DateRange tmp = p->data; p->data = q->data; q->data = tmp; swapped = 1; }
+        }
+    }
+    (void)swapped;
+    printf("[成功] 已按%s对 %d 条记录排序（链表结点数据交换）。\n",
+           by == 1 ? "开始日期" : (by == 2 ? "等级" : "类型"), dbCount);
+    i = 0;
+    for (p = dateHead; p != NULL && i < 10; p = p->next, i++)
+        printf("  %2d. %-10s %-10s 等级%d %s\n", i + 1, p->data.type,
+               TIER_NAME[p->data.tier], p->data.tier, p->data.name);
+    if (dbCount > 10) printf("  ... 其余 %d 条省略\n", dbCount - 10);
+}
+
+/* ---- 功能 14：统计（按类型、按等级、按年份） ---- */
+void pageStatistics(void) {
+    int cntType[4] = {0}, cntTier[4] = {0}, y, cntYear = 0;
+    char *types[4] = {"holiday", "event", "predict", "workday"};
+    DateNode *p;
+    printf("\n========== 数据统计 ==========\n");
+    if (dateHead == NULL) { printf("[失败] 无数据可统计。\n"); return; }
+    y = inputInt("请输入要单独统计的年份: ", 1900, 2100);
+    for (p = dateHead; p != NULL; p = p->next) {
+        int k;
+        for (k = 0; k < 4; k++) {
+            if (strcmp(p->data.type, types[k]) == 0) cntType[k]++;
+            if (p->data.tier == k) cntTier[k]++;
+        }
+        if (p->data.start.year <= y && y <= p->data.end.year) cntYear++;
+    }
+    printf("\n-- 按类型 --\n");
+    printf("  节假日(holiday)  : %d 条\n", cntType[0]);
+    printf("  园区活动(event)  : %d 条\n", cntType[1]);
+    printf("  预测日期(predict): %d 条\n", cntType[2]);
+    printf("  调休补班(workday): %d 条\n", cntType[3]);
+    printf("\n-- 按票价等级 --\n");
+    for (y = 0; y < 4; y++) printf("  %s: %d 条\n", TIER_NAME[y], cntTier[y]);
+    printf("\n-- 总计 --\n  日期规则 %d 条，票价表 %d 期，当前游客名单 %d 人\n",
+           dbCount, ptCount, guestCount);
+    printf("[成功] 统计完成。\n");
+}
+
+/* ---- 功能 15：文件管理（用户选择文件加载 / 保存） ---- */
+void pageFileManager(void) {
+    int op;
+    char path[256];
+    printf("\n========== 文件管理 ==========\n");
+    printf("  1-选择日期规则文件加载   2-选择票价表文件加载\n");
+    printf("  3-保存日期规则到文件     4-保存游客名单到文件\n");
+    op = inputInt("请选择(1~4): ", 1, 4);
+    printf("请输入文件路径(直接回车使用默认): ");
+    if (!readLine(path, sizeof(path))) return;
+    if (op == 1) {
+        if (path[0] == '\0') strcpy(path, DATA_FILE);
+        dateListClear();
+        loadData(path);
+    } else if (op == 2) {
+        if (path[0] == '\0') strcpy(path, PRICE_FILE);
+        priceListClear();
+        loadPrices(path);
+    } else if (op == 3) {
+        if (path[0] == '\0') strcpy(path, "tickets_saved.csv");
+        saveData(path);
+    } else {
+        if (path[0] == '\0') strcpy(path, "guests_saved.csv");
+        if (guestHead == NULL) printf("[失败] 当前没有游客名单，请先使用团体购票功能录入。\n");
+        else saveGuests(path);
+    }
+}
