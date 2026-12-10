@@ -1340,3 +1340,187 @@ void pageFileManager(void) {
         else saveGuests(path);
     }
 }
+
+/* ---- 功能 8：程序自检（内置单元测试） ---- */
+void pageSelfTest(void) {
+    int pass = 0, fail = 0;
+    Date a, b, today;
+    PriceTable tab;
+    int fb, tier, pred;
+    char nm[64] = {0};
+
+    printf("\n========== 程序自检（内置单元测试） ==========\n");
+
+#define CHECK(cond, desc) do {                                  \
+        if (cond) { printf("  [通过] %s\n", desc); pass++; }    \
+        else      { printf("  [失败] %s\n", desc); fail++; }    \
+    } while (0)
+
+    printf("\n-- 1. 闰年与月份天数 --\n");
+    CHECK(isLeap(2000) && isLeap(2024), "闰年判定：2000、2024 为闰年");
+    CHECK(!isLeap(1900) && !isLeap(2100), "闰年判定：1900、2100 不是闰年");
+    CHECK(daysInMonth(2024,2) == 29 && daysInMonth(2025,2) == 28, "2月天数：2024=29、2025=28");
+
+    printf("\n-- 2. 公历序列号与日期互转 --\n");
+    a.year = 1970; a.month = 1; a.day = 1;
+    CHECK(daysFromCivil(a) == 0, "1970-01-01 的序列号为 0");
+    b = civilFromDays(0);
+    CHECK(b.year == 1970 && b.month == 1 && b.day == 1, "序列号 0 还原为 1970-01-01");
+    a.year = 2026; a.month = 10; a.day = 28;
+    b = civilFromDays(daysFromCivil(a));
+    CHECK(b.year == 2026 && b.month == 10 && b.day == 28, "2026-10-28 往返转换一致");
+    a.year = 2000; a.month = 2; a.day = 29;
+    b = civilFromDays(daysFromCivil(a));
+    CHECK(b.month == 2 && b.day == 29, "闰日 2000-02-29 往返转换一致");
+
+    printf("\n-- 3. 星期计算（两种算法互相校验） --\n");
+    a.year = 2026; a.month = 10; a.day = 28;
+    CHECK(weekday(a) == 2 && weekdayFromSerial(a) == 2, "2026-10-28 是星期三");
+    a.year = 2016; a.month = 7; a.day = 9;
+    CHECK(weekday(a) == 5 && weekdayFromSerial(a) == 5, "2016-07-09 是星期六");
+    a.year = 2000; a.month = 1; a.day = 1;
+    CHECK(weekday(a) == 5 && weekdayFromSerial(a) == 5, "2000-01-01 是星期六");
+
+    printf("\n-- 4. 日期加减与日期差 --\n");
+    a.year = 2024; a.month = 2; a.day = 28; b = addDays(a, 1);
+    CHECK(b.month == 2 && b.day == 29, "2024-02-28 +1 天 = 2024-02-29");
+    a.year = 2023; a.month = 2; a.day = 28; b = addDays(a, 1);
+    CHECK(b.month == 3 && b.day == 1, "2023-02-28 +1 天 = 2023-03-01");
+    a.year = 2025; a.month = 12; a.day = 31; b = addDays(a, 1);
+    CHECK(b.year == 2026 && b.month == 1 && b.day == 1, "2025-12-31 +1 天 = 2026-01-01");
+    a.year = 2026; a.month = 1; a.day = 1; b.year = 2027; b.month = 1; b.day = 1;
+    CHECK(dateDiff(a, b) == 365, "2026-01-01 到 2027-01-01 相差 365 天");
+
+    printf("\n-- 5. 周岁计算 --\n");
+    a.year = 1990; a.month = 5; a.day = 10; b.year = 2016; b.month = 7; b.day = 9;
+    CHECK(calcAge(a, b) == 26, "1990-05-10 出生者 2016-07-09 时 26 周岁");
+    a.year = 2000; a.month = 2; a.day = 29; b.year = 2024; b.month = 2; b.day = 28;
+    CHECK(calcAge(a, b) == 23, "2 月 29 日生日，2 月 28 日仍未满周岁");
+    a.year = 2000; a.month = 2; a.day = 29; b.year = 2024; b.month = 2; b.day = 29;
+    CHECK(calcAge(a, b) == 24, "2 月 29 日生日，生日当天满 24 周岁");
+
+    printf("\n-- 6. 票种判定 --\n");
+    CHECK(category(1.75,30) == 1 && category(1.20,8) == 2 &&
+          category(0.95,2) == 0 && category(1.65,70) == 3,
+          "票种判定：常规/儿童/免票/老年 四类均正确");
+
+    printf("\n-- 7. 票价计算（依赖 prices.csv） --\n");
+    if (ptCount == 0) {
+        printf("  [跳过] 未加载到 prices.csv，跳过票价用例\n");
+    } else {
+        a.year = 2016; a.month = 11; a.day = 9; tab = getPriceTable(a, &fb);
+        CHECK(dayPrice(1, 0, tab) == 370.0, "2016 年成人平日票 = 370 元");
+        CHECK(dayPrice(2, 0, tab) == 280.0, "2016 年儿童平日票 = 官方 280 元");
+        CHECK(dayPrice(0, 0, tab) == 0.0,   "婴幼儿免票 = 0 元");
+        a.year = 2016; a.month = 10; a.day = 1; tab = getPriceTable(a, &fb);
+        CHECK(dayPrice(3, 3, tab) == 375.0, "2016 年老人特别高峰日票 = 官方 375 元");
+        a.year = 2026; a.month = 10; a.day = 28; tab = getPriceTable(a, &fb);
+        CHECK(dayPrice(2, 0, tab) == roundToCent(tab.price[0] * tab.discount / 100.0),
+              "无官方优惠价的期次按折扣率估算");
+    }
+
+    printf("\n-- 8. 等级判定（依赖 tickets.csv） --\n");
+    if (dbCount == 0) {
+        printf("  [跳过] 未加载到 tickets.csv，跳过等级用例\n");
+    } else {
+        a.year = 2016; a.month = 7; a.day = 9;
+        CHECK(getTier(a, nm, &pred) >= 2, "2016-07-09（周六、暑期）判定为高峰日");
+        a.year = 2016; a.month = 2; a.day = 10;
+        CHECK(getTier(a, nm, &pred) == 3, "2016-02-10（春节）判定为特别高峰日");
+        a.year = 2026; a.month = 2; a.day = 14;
+        CHECK(getTier(a, nm, &pred) == 0, "2026-02-14（周六但调休补班）按平日计");
+    }
+
+    printf("\n-- 9. 输入解析 --\n");
+    CHECK(parseDateStr("2026-10-18", &a) && a.month == 10 && a.day == 18, "解析 2026-10-18");
+    CHECK(parseDateStr("2026/10/18", &a) && parseDateStr("2026.10.18", &a) &&
+          parseDateStr("20261018", &a) && a.day == 18, "解析 / . 与纯数字三种写法");
+    CHECK(!parseDateStr("2026-13-40", &a), "拒绝非法日期 2026-13-40");
+    CHECK(parseDateStr("today", &a) && dateCmp(a, getToday()) == 0, "解析关键字 today");
+
+    printf("\n-- 10. 运行环境与显示宽度 --\n");
+    today = getToday();
+    printf("  系统当前日期：%d-%02d-%02d 星期%s\n",
+           today.year, today.month, today.day, weekdayName(today));
+    CHECK(validDate(today), "系统日期合法");
+    CHECK(u8Width("常规日") == 6 && u8Width("abc") == 3, "UTF-8 宽度：中文 2 列、英文 1 列");
+
+#undef CHECK
+    printf("\n========================================\n");
+    printf("自检结果：通过 %d 项，失败 %d 项\n", pass, fail);
+    printf(fail == 0 ? "全部通过，核心算法正确。\n" : "存在失败项，请检查数据文件与算法。\n");
+}
+
+/* ============================ 主程序 ============================ */
+void printMenu(void) {
+    printf("\n================================================\n");
+    printf("  上海迪士尼乐园票务计算系统  v4（单链表版）\n");
+    printf("================================================\n");
+    printf("  1. 单人购票计算        2. 多人团体购票\n");
+    printf("  3. 票价日历            4. 最优入园日推荐\n");
+    printf("  5. 特定日期一览        6. 历年票价表一览\n");
+    printf("  7. 购票规则说明        8. 程序自检\n");
+    printf("  9. 数据管理(增删改查排序统计) 10. 文件管理\n");
+    printf("  0. 退出\n");
+    printf("------------------------------------------------\n");
+}
+
+/* 数据管理二级菜单 */
+void dataMenu(void) {
+    int op;
+    printf("\n----- 数据管理（链表操作）-----\n");
+    printf("  1-查询  2-增加  3-删除  4-修改  5-排序  6-统计  0-返回\n");
+    for (;;) {
+        op = inputInt("请选择(0~6): ", 0, 6);
+        if (op == 0) break;
+        switch (op) {
+            case 1: pageQueryDates(); break;
+            case 2: pageAddDate();    break;
+            case 3: pageDeleteDate(); break;
+            case 4: pageModifyDate(); break;
+            case 5: pageSortDates();  break;
+            case 6: pageStatistics(); break;
+        }
+        if (op != 0) pauseEnter();
+    }
+}
+
+int main(void) {
+    int choice, seq = 0;
+    char path[256];
+
+#ifdef _WIN32
+    SetConsoleOutputCP(65001); SetConsoleCP(65001);
+#endif
+
+    printf("========== 系统初始化：请选择数据文件 ==========\n");
+    printf("日期规则文件（直接回车使用默认 %s）: ", DATA_FILE);
+    if (readLine(path, sizeof(path)) && path[0] != '\0') loadData(path);
+    else loadData(DATA_FILE);
+    printf("票价表文件（直接回车使用默认 %s）: ", PRICE_FILE);
+    if (readLine(path, sizeof(path)) && path[0] != '\0') loadPrices(path);
+    else loadPrices(PRICE_FILE);
+    printLoadStats();
+
+    for (;;) {
+        printMenu();
+        choice = inputInt("请选择功能(0~10): ", 0, 10);
+        switch (choice) {
+            case 1:  pageSingle(&seq);  break;
+            case 2:  pageGroup(&seq);   break;
+            case 3:  pageCalendar();    break;
+            case 4:  pageBestDays();    break;
+            case 5:  pageListDates();   break;
+            case 6:  pagePriceTables(); break;
+            case 7:  pageRules();       break;
+            case 8:  pageSelfTest();    break;
+            case 9:  dataMenu();        break;
+            case 10: pageFileManager(); break;
+            case 0:
+                guestListClear(); dateListClear(); priceListClear();
+                printf("\n感谢使用，再见！\n"); return 0;
+            default: break;
+        }
+        pauseEnter();
+    }
+}
