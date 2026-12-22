@@ -9,11 +9,16 @@
  *    新增年份或活动只需往 csv 追加一行，代码不用改、不用重新编译。
  *
  *  【v4 符合 2026 版课程设计要求的改造】
- *    1. 核心数据（日期规则 / 票价表 / 游客名单）全部改用【单链表】存储，
+ *    1. 核心数据（日期规则 / 票价表 / 团体票游客记录）全部改用【单链表】存储，
  *       查询、增加、删除、修改、排序、统计均为手写链表操作
- *    2. 支持用户在菜单中选择数据文件加载（不写死文件名），运行时可保存回文件
- *    3. 功能执行后统一给出成功/失败提示；菜单支持反复操作直至退出
- *    4. v3 原有的日历、推荐、自检等特色功能全部保留
+ *    2. 数据管理明确分为两个对象：
+ *       ① 日期规则数据（DateNode 链表 dateHead）——查询/增加/删除/修改/排序/统计
+ *       ② 团体票数据（GuestNode 链表 guestHead，每结点是一位团体游客记录：
+ *          姓名、入园日期、票型、出生日期、身高、年龄、票种、两日票价）
+ *          ——批量录入/显示全部/按编号查询/插入/按编号删除/修改/排序/统计
+ *    3. 支持用户在菜单中选择数据文件加载（不写死文件名），运行时可保存/读取文件
+ *    4. 功能执行后统一给出成功/失败提示；菜单支持反复操作直至退出
+ *    5. v3 原有的日历、推荐、自检等特色功能全部保留
  *
  *  【v3 相比 v2 的增强】
  *    1. 菜单式系统：单人购票 / 团体购票 / 票价日历 / 最优入园日推荐 /
@@ -35,6 +40,8 @@
  *      优惠价填 0 表示该期无官方数字，程序按 全价 x 折扣率 估算
  *      （2016 年官方公布 280/375，直接采用，避免 370x0.75=277.5 的误差）
  *      折扣百分比可缺省，缺省 75（七五折）
+ *  guests_saved.csv: 序号,姓名,入园日期,票型,出生日期,身高(米),年龄,票种,第一日票价,第二日票价
+ *      即团体票数据管理的对象——团体票游客记录（GuestNode 单链表）
  *
  *  【票价类别与折扣（沿用题目规则）】
  *      婴幼儿(身高<=1.0米)免票；常规票全价；
@@ -86,10 +93,13 @@ typedef struct {                 /* prices.csv 中的一期票价表 */
     char  note[64];
 } PriceTable;
 
-typedef struct {                 /* 一位游客的购票信息 */
-    Date   birth;
-    double height;
-    int    age;
+typedef struct {                 /* 一位团体票游客记录（团体票数据管理的对象） */
+    char   name[20];             /* 姓名 */
+    Date   entry;                /* 入园日期 */
+    int    type;                 /* 票型：1 单日票  2 二天连票 */
+    Date   birth;                /* 出生日期 */
+    double height;               /* 身高（米） */
+    int    age;                  /* 入园时周岁 */
     int    cat;                  /* 0免票 1常规 2儿童 3老年 */
     double p1, p2;               /* 第一日、第二日票价 */
 } Guest;
@@ -262,6 +272,38 @@ void guestListClear(void) {
     while (p) { q = p->next; free(p); p = q; }
     guestHead = NULL; guestCount = 0;
 }
+/* 按编号（从 1 开始）查找团体票游客结点 */
+GuestNode *guestListAt(int index) {
+    GuestNode *p = guestHead;
+    int i;
+    for (i = 1; p != NULL && i < index; i++) p = p->next;
+    return p;
+}
+/* 在指定位置插入团体票游客结点：pos 取 1..guestCount+1（1 为头部，末尾为尾部） */
+int guestListInsertAt(int pos, Guest g) {
+    GuestNode *p = (GuestNode *)malloc(sizeof(GuestNode)), *q;
+    int i;
+    if (p == NULL) return 0;
+    if (pos < 1 || pos > guestCount + 1) { free(p); return 0; }
+    p->data = g; p->next = NULL;
+    if (pos == 1) { p->next = guestHead; guestHead = p; }
+    else {
+        q = guestHead;
+        for (i = 1; i < pos - 1; i++) q = q->next;
+        p->next = q->next; q->next = p;
+    }
+    guestCount++;
+    return 1;
+}
+/* 删除指定编号的团体票游客结点，成功返回 1 */
+int guestListRemoveAt(int index) {
+    GuestNode *p = guestHead, *prev = NULL;
+    int i;
+    for (i = 1; p != NULL && i < index; i++) { prev = p; p = p->next; }
+    if (p == NULL) return 0;
+    if (prev == NULL) guestHead = p->next; else prev->next = p->next;
+    free(p); guestCount--; return 1;
+}
 void dateListClear(void) {
     DateNode *p = dateHead, *q;
     while (p) { q = p->next; free(p); p = q; }
@@ -374,19 +416,59 @@ int saveData(const char *path) {
     return 1;
 }
 
-/* 把团体游客名单写入文件（购物车/订单明细） */
+/* 把团体票游客记录链表写入文件（团体票数据，字段与表头一致） */
 int saveGuests(const char *path) {
     FILE *fp = fopen(path, "w");
     GuestNode *p;
+    int i = 0;
     if (fp == NULL) { printf("[失败] 无法写入 %s。\n", path); return 0; }
-    fprintf(fp, "序号,出生日期,身高(米),年龄,票种,第一日票价,第二日票价\n");
-    for (p = guestHead; p != NULL; p = p->next)
-        fprintf(fp, "%d,%d-%02d-%02d,%.2f,%d,%d,%.2f,%.2f\n",
-                guestCount, p->data.birth.year, p->data.birth.month, p->data.birth.day,
+    fprintf(fp, "序号,姓名,入园日期,票型,出生日期,身高(米),年龄,票种,第一日票价,第二日票价\n");
+    for (p = guestHead; p != NULL; p = p->next) {
+        i++;
+        fprintf(fp, "%d,%s,%d-%02d-%02d,%d,%d-%02d-%02d,%.2f,%d,%d,%.2f,%.2f\n",
+                i, p->data.name,
+                p->data.entry.year, p->data.entry.month, p->data.entry.day, p->data.type,
+                p->data.birth.year, p->data.birth.month, p->data.birth.day,
                 p->data.height, p->data.age, p->data.cat, p->data.p1, p->data.p2);
+    }
     fclose(fp);
-    printf("[成功] 已保存 %d 位游客信息到 %s。\n", guestCount, path);
+    printf("[成功] 已保存 %d 位游客记录到 %s。\n", guestCount, path);
     return 1;
+}
+
+/* 从游客名单文件读取团体票游客记录（追加到 guestHead 链表） */
+int loadGuests(const char *path) {
+    FILE *fp = fopen(path, "r");
+    char line[256];
+    int loaded = 0;
+    if (fp == NULL) { printf("[失败] 未找到 %s。\n", path); return 0; }
+    while (fgets(line, sizeof(line), fp) != NULL) {
+        char *f[12];
+        int nf, y1, m1, d1, y2, m2, d2;
+        Guest g;
+        stripBom(line); trim(line);
+        if (line[0] == '#' || line[0] == '\0') continue;
+        nf = splitCsv(line, f, 12);
+        if (nf < 10) continue;                              /* 跳过表头与缺列行 */
+        if (sscanf(f[2], "%d-%d-%d", &y1, &m1, &d1) != 3) continue;   /* 入园日期 */
+        if (sscanf(f[4], "%d-%d-%d", &y2, &m2, &d2) != 3) continue;   /* 出生日期 */
+        memset(&g, 0, sizeof(g));
+        strncpy(g.name, f[1], sizeof(g.name) - 1);
+        g.entry.year = y1; g.entry.month = m1; g.entry.day = d1;
+        g.type = atoi(f[3]);
+        if (g.type != 2) g.type = 1;
+        g.birth.year = y2; g.birth.month = m2; g.birth.day = d2;
+        g.height = atof(f[5]);
+        g.age = atoi(f[6]);
+        g.cat = atoi(f[7]);
+        if (g.cat < 0 || g.cat > 3) g.cat = 0;
+        g.p1 = atof(f[8]);
+        g.p2 = atof(f[9]);
+        guestListAppend(g); loaded++;
+    }
+    fclose(fp);
+    printf("[成功] 从 %s 读取 %d 位游客记录。\n", path, loaded);
+    return loaded;
 }
 
 /* 统计加载结果：各类型条数、覆盖年份区间 */
@@ -732,6 +814,51 @@ void pageSingle(int *seq) {
     printf("订单号: %s\n", oid);
 }
 
+/* ---- 团体票游客记录：按记录内的入园日期、票型、出生日期、身高重算年龄、票种与票价 ---- */
+void guestCompute(Guest *g) {
+    int fb, pr, t1, t2;
+    PriceTable tab;
+    Date d2;
+    char nm[64] = {0};
+
+    g->age = calcAge(g->birth, g->entry);
+    g->cat = category(g->height, g->age);
+    tab = getPriceTable(g->entry, &fb);
+    t1  = getTier(g->entry, nm, &pr);
+    g->p1 = roundToCent(dayPrice(g->cat, t1, tab));
+    g->p2 = 0;
+    if (g->type == 2) {
+        d2  = nextDay(g->entry);
+        tab = getPriceTable(d2, &fb);
+        t2  = getTier(d2, nm, &pr);
+        g->p2 = roundToCent(dayPrice(g->cat, t2, tab));
+    }
+}
+
+/* ---- 录入一位团体票游客（姓名、出生日期、身高），并计算年龄/票种/两日票价 ---- */
+Guest inputGuest(Date entry, int type) {
+    Guest g;
+    char line[128];
+    memset(&g, 0, sizeof(g));
+    g.entry = entry;
+    g.type  = type;
+    for (;;) {
+        printf("    姓名: ");
+        if (!readLine(line, sizeof(line))) { strcpy(line, "游客"); break; }
+        if (line[0] != '\0') break;
+        printf("    姓名不能为空，请重新输入\n");
+    }
+    strncpy(g.name, line, sizeof(g.name) - 1);
+    for (;;) {
+        g.birth = inputDate("    出生日期(yyyy-mm-dd): ");
+        if (dateCmp(entry, g.birth) >= 0) break;
+        printf("    出生日期不能晚于入园日期，请重新输入\n");
+    }
+    g.height = inputHeight();
+    guestCompute(&g);
+    return g;
+}
+
 /* ---- 功能 2：多人团体购票 ---- */
 void pageGroup(int *seq) {
     GuestNode *gn, *g;
@@ -740,7 +867,7 @@ void pageGroup(int *seq) {
     double sum1 = 0, sum2 = 0, total, saved = 0;
     PriceTable tab;
     char catLab[64] = {0}, oid[32] = {0}, nb[64] = {0};
-    int cols[6];
+    int cols[7];
 
     printf("\n========== 多人团体购票 ==========\n");
     n     = inputInt("请输入购票人数(1~20): ", 1, MAX_GUESTS);
@@ -752,16 +879,7 @@ void pageGroup(int *seq) {
     for (i = 0; i < n; i++) {
         Guest one;
         printf("第 %d 位游客：\n", i + 1);
-        for (;;) {
-            one.birth = inputDate("    出生日期(yyyy-mm-dd): ");
-            if (dateCmp(entry, one.birth) >= 0) break;
-            printf("    出生日期不能晚于入园日期，请重新输入\n");
-        }
-        one.height = inputHeight();
-        one.age    = calcAge(one.birth, entry);
-        one.cat    = category(one.height, one.age);
-        one.p1     = 0;
-        one.p2     = 0;
+        one = inputGuest(entry, type);                   /* 姓名+出生日期+身高，并算年龄/票种/票价 */
         guestListAppend(one);
     }
     printf("[成功] 已录入 %d 位游客信息。\n", guestCount);
@@ -814,34 +932,35 @@ void pageGroup(int *seq) {
     printf("\n[注] 团体优惠为扩展功能，当前未启用，团体票价 = 各人票价之和。\n");
 #endif
 
-    cols[0] = 4; cols[1] = 12; cols[2] = 6; cols[3] = 8; cols[4] = 14;
-    cols[5] = (type == 2) ? 22 : 12;
+    cols[0] = 4; cols[1] = 10; cols[2] = 12; cols[3] = 6; cols[4] = 8; cols[5] = 14;
+    cols[6] = (type == 2) ? 22 : 12;
     printf("\n----- 团体订单明细 -----\n");
-    printSepLine(cols, 6);
+    printSepLine(cols, 7);
     printRowStart();
-    printCell("序号", cols[0]);     printCell("出生日期", cols[1]);
-    printCell("年龄", cols[2]);     printCell("身高", cols[3]);
-    printCell("票种", cols[4]);
-    printCell((type == 2) ? "第一日/第二日(元)" : "票价(元)", cols[5]);
+    printCell("序号", cols[0]);     printCell("姓名", cols[1]);
+    printCell("出生日期", cols[2]); printCell("年龄", cols[3]);
+    printCell("身高", cols[4]);     printCell("票种", cols[5]);
+    printCell((type == 2) ? "第一日/第二日(元)" : "票价(元)", cols[6]);
     printf("\n");
-    printSepLine(cols, 6);
+    printSepLine(cols, 7);
     i = 0;
     for (g = guestHead; g != NULL; g = g->next) {
         char tmp[64];
         sprintf(tmp, "%d", ++i);
         printRowStart();
         printCell(tmp, cols[0]);
+        printCell(g->data.name, cols[1]);
         sprintf(tmp, "%d-%02d-%02d", g->data.birth.year, g->data.birth.month, g->data.birth.day);
-        printCell(tmp, cols[1]);
-        sprintf(tmp, "%d岁", g->data.age);      printCell(tmp, cols[2]);
-        sprintf(tmp, "%.2fm", g->data.height);  printCell(tmp, cols[3]);
-        makeCatLabel(catLab, g->data.cat, tab, tbase); printCell(catLab, cols[4]);
+        printCell(tmp, cols[2]);
+        sprintf(tmp, "%d岁", g->data.age);      printCell(tmp, cols[3]);
+        sprintf(tmp, "%.2fm", g->data.height);  printCell(tmp, cols[4]);
+        makeCatLabel(catLab, g->data.cat, tab, tbase); printCell(catLab, cols[5]);
         if (type == 2) sprintf(tmp, "%.2f / %.2f", g->data.p1, g->data.p2);
         else           sprintf(tmp, "%.2f", g->data.p1);
-        printCellRight(tmp, cols[5]);
+        printCellRight(tmp, cols[6]);
         printf("\n");
     }
-    printSepLine(cols, 6);
+    printSepLine(cols, 7);
     printf("\n人数合计: %d 人 | 第一日小计: %.2f 元", n, sum1);
     if (type == 2) printf(" | 第二日小计: %.2f 元", sum2);
     printf("\n应付总额: %.2f 元", total);
@@ -1313,14 +1432,284 @@ void pageStatistics(void) {
     printf("[成功] 统计完成。\n");
 }
 
+/* ==================== 团体票数据管理（对象：GuestNode 团体游客记录链表 guestHead） ==================== */
+/* 打印团体游客表格表头与分隔线（9 列：编号 姓名 入园日期 票型 出生日期 年龄 身高 票种 票价） */
+static void guestTableHead(int cols[]) {
+    printSepLine(cols, 9);
+    printRowStart();
+    printCell("编号", cols[0]); printCell("姓名", cols[1]); printCell("入园日期", cols[2]);
+    printCell("票型", cols[3]); printCell("出生日期", cols[4]); printCell("年龄", cols[5]);
+    printCell("身高", cols[6]); printCell("票种", cols[7]); printCell("票价(元)", cols[8]);
+    printf("\n");
+    printSepLine(cols, 9);
+}
+
+/* 打印一位团体票游客记录（按记录自身入园日期取票价表/等级，生成票种标签） */
+static void guestTableRow(int no, const Guest *g, int cols[]) {
+    char tmp[64], catLab[64] = {0}, nm[64] = {0};
+    int fb, pr, tbase;
+    PriceTable tab = getPriceTable(g->entry, &fb);
+    tbase = getTier(g->entry, nm, &pr);
+    printRowStart();
+    sprintf(tmp, "%d", no); printCell(tmp, cols[0]);
+    printCell(g->name, cols[1]);
+    sprintf(tmp, "%d-%02d-%02d", g->entry.year, g->entry.month, g->entry.day); printCell(tmp, cols[2]);
+    printCell(g->type == 2 ? "二天连票" : "单日票", cols[3]);
+    sprintf(tmp, "%d-%02d-%02d", g->birth.year, g->birth.month, g->birth.day); printCell(tmp, cols[4]);
+    sprintf(tmp, "%d岁", g->age); printCell(tmp, cols[5]);
+    sprintf(tmp, "%.2fm", g->height); printCell(tmp, cols[6]);
+    makeCatLabel(catLab, g->cat, tab, tbase); printCell(catLab, cols[7]);
+    if (g->type == 2) sprintf(tmp, "%.2f / %.2f", g->p1, g->p2);
+    else              sprintf(tmp, "%.2f", g->p1);
+    printCellRight(tmp, cols[8]);
+    printf("\n");
+}
+
+/* ---- 团体票数据管理 1：批量录入团体游客（追加到链表尾部） ---- */
+void pageGuestBuild(void) {
+    Date entry;
+    int n, type, i;
+    printf("\n========== 批量录入团体游客 ==========\n");
+    n = inputInt("请输入本次录入人数(1~20): ", 1, MAX_GUESTS);
+    entry = inputDate("请输入入园日期(yyyy-mm-dd 或 today): ");
+    type = inputInt("请输入票的类型(1:单日票 2:二天连票): ", 1, 2);
+    for (i = 0; i < n; i++) {
+        Guest g;
+        printf("第 %d 位游客：\n", i + 1);
+        g = inputGuest(entry, type);
+        guestListAppend(g);
+    }
+    printf("[成功] 已录入 %d 位游客记录，名单中共 %d 位。\n", n, guestCount);
+}
+
+/* ---- 团体票数据管理 2：显示全部团体游客 ---- */
+void pageGuestList(void) {
+    int cols[9] = {4, 10, 12, 8, 12, 5, 7, 14, 20};
+    GuestNode *p;
+    int i = 0;
+    printf("\n========== 显示全部团体游客 ==========\n");
+    if (guestHead == NULL) { printf("[提示] 当前没有团体票游客记录，可先批量录入或使用团体购票。\n"); return; }
+    printf("当前共 %d 位游客：\n", guestCount);
+    guestTableHead(cols);
+    for (p = guestHead; p != NULL; p = p->next) guestTableRow(++i, &p->data, cols);
+    printSepLine(cols, 9);
+    printf("[成功] 已显示 %d 位游客记录。\n", guestCount);
+}
+
+/* ---- 团体票数据管理 3：按编号 / 姓名关键字 / 票种查询 ---- */
+void pageGuestQuery(void) {
+    int cols[9] = {4, 10, 12, 8, 12, 5, 7, 14, 20};
+    int by, i = 0, found = 0, catKey = -1;
+    char key[64] = {0};
+    GuestNode *p;
+    printf("\n========== 查询团体票游客 ==========\n");
+    if (guestHead == NULL) { printf("[失败] 当前没有团体票游客记录。\n"); return; }
+    printf("  1-按编号   2-按姓名关键字   3-按票种\n");
+    by = inputInt("请选择查询方式(1~3): ", 1, 3);
+    if (by == 1) {
+        printf("记录编号范围：1~%d\n", guestCount);
+        i = inputInt("请输入编号: ", 1, guestCount);
+        p = guestListAt(i);
+        if (p == NULL) { printf("[失败] 未找到编号为 %d 的记录。\n", i); return; }
+        guestTableHead(cols);
+        guestTableRow(i, &p->data, cols);
+        printSepLine(cols, 9);
+        printf("[成功] 找到 1 条记录。\n");
+        return;
+    }
+    if (by == 2) {
+        printf("请输入姓名关键字: ");
+        if (!readLine(key, sizeof(key))) return;
+        if (key[0] == '\0') { printf("[失败] 关键字不能为空。\n"); return; }
+    } else {
+        catKey = inputInt("请输入票种编号(0免票 1常规 2儿童 3老年): ", 0, 3);
+    }
+    guestTableHead(cols);
+    for (p = guestHead; p != NULL; p = p->next) {
+        int hit;
+        i++;
+        hit = (by == 2) ? (strstr(p->data.name, key) != NULL) : (p->data.cat == catKey);
+        if (!hit) continue;
+        guestTableRow(i, &p->data, cols);
+        found++;
+    }
+    printSepLine(cols, 9);
+    if (found == 0) {
+        if (by == 2) printf("[失败] 未找到匹配的记录（关键字：%s）。\n", key);
+        else         printf("[失败] 未找到票种为 %s 的记录。\n", CAT_NAME[catKey]);
+    } else {
+        printf("[成功] 找到 %d 条记录。\n", found);
+    }
+}
+
+/* ---- 团体票数据管理 4：在指定位置插入一位团体游客 ---- */
+void pageGuestInsert(void) {
+    int pos, type;
+    Date entry;
+    Guest g;
+    printf("\n========== 插入团体票游客 ==========\n");
+    printf("当前共 %d 位游客，可插入位置 1~%d（1 为头部，末尾为尾部）\n", guestCount, guestCount + 1);
+    pos = inputInt("请输入插入位置: ", 1, guestCount + 1);
+    entry = inputDate("请输入入园日期(yyyy-mm-dd 或 today): ");
+    type = inputInt("请输入票的类型(1:单日票 2:二天连票): ", 1, 2);
+    printf("第 %d 位游客：\n", pos);
+    g = inputGuest(entry, type);
+    if (guestListInsertAt(pos, g)) printf("[成功] 已插入到第 %d 位，当前共 %d 位游客。\n", pos, guestCount);
+    else printf("[失败] 插入失败（位置不合法或内存不足）。\n");
+}
+
+/* ---- 团体票数据管理 5：按编号删除团体游客 ---- */
+void pageGuestDelete(void) {
+    int i;
+    GuestNode *p;
+    printf("\n========== 删除团体票游客 ==========\n");
+    if (guestHead == NULL) { printf("[失败] 链表为空，无可删除记录。\n"); return; }
+    printf("当前共 %d 位游客，编号 1~%d\n", guestCount, guestCount);
+    i = inputInt("请输入要删除的编号: ", 1, guestCount);
+    p = guestListAt(i);
+    if (p == NULL) { printf("[失败] 编号不存在。\n"); return; }
+    printf("待删除：%s | 入园 %d-%02d-%02d | 出生 %d-%02d-%02d | 身高 %.2fm | 第一日票价 %.2f 元\n",
+           p->data.name, p->data.entry.year, p->data.entry.month, p->data.entry.day,
+           p->data.birth.year, p->data.birth.month, p->data.birth.day,
+           p->data.height, p->data.p1);
+    if (!inputYesNo("确认删除？(y/N): ")) { printf("[失败] 已取消删除。\n"); return; }
+    if (guestListRemoveAt(i)) printf("[成功] 删除完成，当前剩余 %d 位游客。\n", guestCount);
+    else printf("[失败] 删除失败。\n");
+}
+
+/* ---- 团体票数据管理 6：修改团体游客信息（改后自动重算年龄/票种/票价） ---- */
+void pageGuestModify(void) {
+    int i, field;
+    char line[128];
+    GuestNode *p;
+    printf("\n========== 修改团体票游客信息 ==========\n");
+    if (guestHead == NULL) { printf("[失败] 链表为空，无可修改记录。\n"); return; }
+    printf("当前共 %d 位游客，编号 1~%d\n", guestCount, guestCount);
+    i = inputInt("请输入要修改的编号: ", 1, guestCount);
+    p = guestListAt(i);
+    if (p == NULL) { printf("[失败] 编号不存在。\n"); return; }
+    printf("当前记录：%s | 入园 %d-%02d-%02d | %s | 出生 %d-%02d-%02d | 身高 %.2fm\n",
+           p->data.name, p->data.entry.year, p->data.entry.month, p->data.entry.day,
+           p->data.type == 2 ? "二天连票" : "单日票",
+           p->data.birth.year, p->data.birth.month, p->data.birth.day, p->data.height);
+    printf("  1-姓名  2-入园日期  3-票型  4-出生日期  5-身高\n");
+    field = inputInt("请选择要修改的字段(1~5): ", 1, 5);
+    if (field == 1) {
+        for (;;) {
+            printf("新姓名: ");
+            if (!readLine(line, sizeof(line))) { printf("[失败] 未修改。\n"); return; }
+            if (line[0] != '\0') break;
+            printf("    姓名不能为空，请重新输入\n");
+        }
+        strncpy(p->data.name, line, sizeof(p->data.name) - 1);
+        p->data.name[sizeof(p->data.name) - 1] = '\0';
+    } else if (field == 2) {
+        Date nd = inputDate("新入园日期(yyyy-mm-dd 或 today): ");
+        if (dateCmp(nd, p->data.birth) < 0) { printf("[失败] 入园日期不能早于出生日期，未修改。\n"); return; }
+        p->data.entry = nd;
+    } else if (field == 3) {
+        p->data.type = inputInt("新票型(1:单日票 2:二天连票): ", 1, 2);
+    } else if (field == 4) {
+        Date nb = inputDate("新出生日期(yyyy-mm-dd): ");
+        if (dateCmp(nb, p->data.entry) > 0) { printf("[失败] 出生日期不能晚于入园日期，未修改。\n"); return; }
+        p->data.birth = nb;
+    } else {
+        p->data.height = inputHeight();
+    }
+    guestCompute(&p->data);
+    printf("[成功] 修改完成：%s | 入园 %d-%02d-%02d | %s | 出生 %d-%02d-%02d | %d岁 | %.2fm | 票种 %s\n",
+           p->data.name, p->data.entry.year, p->data.entry.month, p->data.entry.day,
+           p->data.type == 2 ? "二天连票" : "单日票",
+           p->data.birth.year, p->data.birth.month, p->data.birth.day,
+           p->data.age, p->data.height, CAT_NAME[p->data.cat]);
+    printf("        第一日票价 %.2f 元 | 第二日票价 %.2f 元\n", p->data.p1, p->data.p2);
+}
+
+/* ---- 团体票数据管理 7：按第一日票价 / 年龄 / 姓名对链表排序 ---- */
+void pageGuestSort(void) {
+    int by, swapped = 0, i = 0;
+    GuestNode *p, *q;
+    printf("\n========== 团体票数据排序 ==========\n");
+    if (guestHead == NULL) { printf("[失败] 当前没有团体票游客记录。\n"); return; }
+    printf("  1-按第一日票价降序   2-按年龄降序   3-按姓名升序\n");
+    by = inputInt("请选择排序字段(1~3): ", 1, 3);
+    for (p = guestHead; p != NULL; p = p->next) {
+        for (q = p->next; q != NULL; q = q->next) {
+            int less;
+            if      (by == 1) less = (p->data.p1 < q->data.p1);
+            else if (by == 2) less = (p->data.age < q->data.age);
+            else              less = (strcmp(p->data.name, q->data.name) > 0);
+            if (less) { Guest tmp = p->data; p->data = q->data; q->data = tmp; swapped = 1; }
+        }
+    }
+    (void)swapped;
+    printf("[成功] 已按%s对 %d 位游客排序（链表结点数据交换）。\n",
+           by == 1 ? "第一日票价降序" : (by == 2 ? "年龄降序" : "姓名升序"), guestCount);
+    for (p = guestHead; p != NULL && i < 10; p = p->next, i++)
+        printf("  %2d. %-10s 入园 %d-%02d-%02d  %d岁  %.2fm  第一日 %.2f 元\n",
+               i + 1, p->data.name, p->data.entry.year, p->data.entry.month, p->data.entry.day,
+               p->data.age, p->data.height, p->data.p1);
+    if (guestCount > 10) printf("  ... 其余 %d 位省略\n", guestCount - 10);
+}
+
+/* ---- 团体票数据管理 8：统计（人数、票型、票种、票价合计与极值） ---- */
+void pageGuestStats(void) {
+    GuestNode *p;
+    int catCnt[4] = {0}, typeCnt[2] = {0}, i = 0;
+    double sum1 = 0, sum2 = 0, maxp = 0, minp = 0;
+    printf("\n========== 团体票数据统计 ==========\n");
+    if (guestHead == NULL) { printf("[失败] 当前没有团体票游客记录。\n"); return; }
+    for (p = guestHead; p != NULL; p = p->next) {
+        double t = p->data.p1 + p->data.p2;
+        i++;
+        sum1 += p->data.p1;
+        sum2 += p->data.p2;
+        if (i == 1 || t > maxp) maxp = t;
+        if (i == 1 || t < minp) minp = t;
+        catCnt[p->data.cat]++;
+        typeCnt[p->data.type == 2 ? 1 : 0]++;
+    }
+    printf("  游客总数：%d 位（单日票 %d 位 / 二天连票 %d 位）\n", guestCount, typeCnt[0], typeCnt[1]);
+    printf("  第一日票价合计：%.2f 元 | 第二日票价合计：%.2f 元\n", sum1, sum2);
+    printf("  两日票价合计（折前）：%.2f 元，人均 %.2f 元\n", sum1 + sum2, (sum1 + sum2) / guestCount);
+    printf("  单人票价（折前）最高：%.2f 元，最低：%.2f 元\n", maxp, minp);
+    printf("\n-- 按票种 --\n");
+    for (i = 0; i < 4; i++) printf("  %s：%d 位\n", CAT_NAME[i], catCnt[i]);
+    printf("[成功] 统计完成。\n");
+}
+
+/* ---- 团体票数据管理二级菜单（管理对象：GuestNode 团体游客记录链表） ---- */
+void guestDataMenu(void) {
+    int op;
+    printf("\n----- 团体票数据管理（对象：GuestNode 团体游客记录链表）-----\n");
+    printf("  1-批量录入  2-显示全部  3-按编号查询  4-插入游客\n");
+    printf("  5-按编号删除 6-修改信息  7-按票价排序  8-统计   0-返回\n");
+    for (;;) {
+        op = inputInt("请选择(0~8): ", 0, 8);
+        if (op == 0) break;
+        switch (op) {
+            case 1: pageGuestBuild();  break;
+            case 2: pageGuestList();   break;
+            case 3: pageGuestQuery();  break;
+            case 4: pageGuestInsert(); break;
+            case 5: pageGuestDelete(); break;
+            case 6: pageGuestModify(); break;
+            case 7: pageGuestSort();   break;
+            case 8: pageGuestStats();  break;
+        }
+        pauseEnter();
+    }
+}
+
 /* ---- 功能 15：文件管理（用户选择文件加载 / 保存） ---- */
 void pageFileManager(void) {
     int op;
     char path[256];
     printf("\n========== 文件管理 ==========\n");
     printf("  1-选择日期规则文件加载   2-选择票价表文件加载\n");
-    printf("  3-保存日期规则到文件     4-保存游客名单到文件\n");
-    op = inputInt("请选择(1~4): ", 1, 4);
+    printf("  3-保存日期规则到文件     4-保存团体票游客名单到文件\n");
+    printf("  5-读取团体票游客名单文件\n");
+    op = inputInt("请选择(1~5): ", 1, 5);
     printf("请输入文件路径(直接回车使用默认): ");
     if (!readLine(path, sizeof(path))) return;
     if (op == 1) {
@@ -1334,10 +1723,14 @@ void pageFileManager(void) {
     } else if (op == 3) {
         if (path[0] == '\0') strcpy(path, "tickets_saved.csv");
         saveData(path);
+    } else if (op == 4) {
+        if (path[0] == '\0') strcpy(path, "guests_saved.csv");
+        if (guestHead == NULL) printf("[失败] 当前没有团体票游客记录，请先使用团体购票或团体票数据管理录入。\n");
+        else saveGuests(path);
     } else {
         if (path[0] == '\0') strcpy(path, "guests_saved.csv");
-        if (guestHead == NULL) printf("[失败] 当前没有游客名单，请先使用团体购票功能录入。\n");
-        else saveGuests(path);
+        guestListClear();
+        loadGuests(path);
     }
 }
 
@@ -1465,10 +1858,10 @@ void printMenu(void) {
     printf("------------------------------------------------\n");
 }
 
-/* 数据管理二级菜单 */
-void dataMenu(void) {
+/* 日期规则数据管理二级菜单（管理对象：DateNode 日期规则链表 dateHead） */
+void dateDataMenu(void) {
     int op;
-    printf("\n----- 数据管理（链表操作）-----\n");
+    printf("\n----- 日期规则数据管理（对象：DateNode 日期规则链表 dateHead）-----\n");
     printf("  1-查询  2-增加  3-删除  4-修改  5-排序  6-统计  0-返回\n");
     for (;;) {
         op = inputInt("请选择(0~6): ", 0, 6);
@@ -1482,6 +1875,21 @@ void dataMenu(void) {
             case 6: pageStatistics(); break;
         }
         if (op != 0) pauseEnter();
+    }
+}
+
+/* 数据管理入口：先选择管理对象（日期规则数据 / 团体票数据），再进入对应菜单 */
+void dataMenu(void) {
+    int obj;
+    printf("\n----- 数据管理（请选择数据管理对象）-----\n");
+    printf("  1-日期规则数据（dateHead 链表，tickets.csv）\n");
+    printf("  2-团体票数据（guestHead 链表，团体游客记录）\n");
+    printf("  0-返回\n");
+    for (;;) {
+        obj = inputInt("请选择管理对象(0~2): ", 0, 2);
+        if (obj == 0) break;
+        if (obj == 1) dateDataMenu();
+        else          guestDataMenu();
     }
 }
 
